@@ -124,7 +124,7 @@ async function setVideo(c, mode) {
 /* ---------- Alur panggilan ---------- */
 function begin(c) {
   call = Object.assign(c, { mic: false, peerMic: true, video: 'off', peerVideo: 'off', seconds: 0 });
-  invoke('in_call', { on: true });
+  invoke('set_in_call', { on: true });
   renderCall();
 }
 
@@ -213,7 +213,8 @@ function finish(c, result, message, tell = false) {
   if (c.player) c.player.srcObject = null;
   if (tell) signal(c, 'end').catch(() => {});
   $('#call').hidden = true;
-  invoke('in_call', { on: false });
+  document.body.classList.remove('call-chat');
+  invoke('set_in_call', { on: false });
   if (message) toast(message);
   invoke('log_call', { peer: c.peer, out: c.out, result, secs: c.seconds, video: !!c.wantVideo })
     .then(() => state.page === 'calls' && render()).catch(toast);
@@ -306,16 +307,46 @@ function renderCall() {
     <h2>${esc(p.name)}</h2><p id="call-status">${status}</p><p class="call-note">${esc(notes.join(' '))}</p>`;
 
   const round = (act, ic, label, cls = '') => `<button class="ctl ${cls}" data-act="${act}"><span>${icon(ic)}</span>${label}</button>`;
-  const toggle = (act, ic, label, on) =>
-    `<button class="ctl" data-act="${act}" aria-pressed="${on}" ${active ? '' : 'disabled'}><span>${icon(ic)}</span>${label}</button>`;
+  const toggle = (act, ic, label, on, ready = active, badge = 0) =>
+    `<button class="ctl" data-act="${act}" aria-pressed="${on}" title="${label}" ${ready ? '' : 'disabled'}><span>${icon(ic)}${badge ? `<b class="badge">${badge}</b>` : ''}</span>${label}</button>`;
+  const chatting = document.body.classList.contains('call-chat');
   $('#controls').innerHTML = c.phase === 'incoming' && !c.auto
     ? round('hangup', 'phone', 'Tolak', 'end')
       + (c.wantVideo ? round('accept', 'phone', 'Suara saja', 'accept') + round('acceptVideo', 'video', 'Terima video', 'accept') : round('accept', 'phone', 'Terima', 'accept'))
     : toggle('mic', 'mic', c.auto ? (c.mic ? 'Berhenti bicara' : 'Bicara') : c.mic ? 'Mikrofon aktif' : 'Mikrofon mati', c.mic)
       + toggle('camera', 'video', c.video === 'camera' ? 'Kamera aktif' : 'Kamera mati', c.video === 'camera')
       + toggle('screen', 'screen', c.video === 'screen' ? 'Berhenti berbagi' : 'Bagikan layar', c.video === 'screen')
+      + toggle('callChat', 'chat', 'Chat', chatting, true, chatting ? 0 : p.unread)
+      + toggle('mini', 'pip', mini ? 'Perbesar' : 'Jendela kecil', mini, true)
       + round('hangup', 'phone', 'Akhiri', 'end');
   $('#call').hidden = false;
+}
+
+/* ---------- Jendela kecil dan chat selama panggilan ---------- */
+let mini = false;
+function onMini(on) {
+  mini = on;
+  document.body.classList.toggle('mini', on);
+  renderCall();
+}
+// Tanpa bingkai, jendela kecil digeser dengan menyeret bagian mana pun selain tombol.
+document.addEventListener('mousedown', (e) => {
+  if (mini && e.button === 0 && !e.target.closest('button')) window.__TAURI__.window.getCurrentWindow().startDragging();
+});
+async function showCallChat(peer) {
+  if (state.chat !== peer || state.page !== 'chat') await ACTIONS.open(peer);
+  document.body.classList.add('call-chat');
+  renderCall();
+  updateChat(true);
+  $('#text').focus();
+  markRead();
+}
+async function toggleCallChat() {
+  const small = mini;
+  if (small) await invoke('set_mini', { on: false });
+  if (small || !document.body.classList.contains('call-chat')) return showCallChat(call.peer);
+  document.body.classList.remove('call-chat');
+  renderCall();
 }
 
 // Satu perubahan perangkat pada satu waktu, supaya klik ganda tidak menyalakan dua kali.

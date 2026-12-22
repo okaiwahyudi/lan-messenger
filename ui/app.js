@@ -19,6 +19,7 @@ const PATHS = {
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
   in: '<path d="M18 6 7 17M7 8v9h9"/>',
   out: '<path d="M6 18 17 7M8 7h9v9"/>',
+  pip: '<rect x="3" y="5" width="18" height="14" rx="1"/><path d="M12 12h6v4h-6z"/>',
   back: '<path d="m15 5-7 7 7 7"/>',
 };
 const icon = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${PATHS[n]}</svg>`;
@@ -212,9 +213,14 @@ function settingsPage() {
       <button class="btn quiet" data-act="pickFolder">Ganti folder</button></div>
     <h2 class="group">Aplikasi</h2>
     <div class="set"><span>Versi ${esc(state.version)}<small class="hint">Saat update, aplikasi tertutup sebentar lalu terbuka lagi. Chat dan pengaturan tetap ada.</small></span><span id="update-row">${updateHtml()}</span></div>
-    <div class="set"><label for="notify">Notifikasi pesan baru<small class="hint">Muncul saat jendela tidak sedang dipakai</small></label>
+    <div class="set"><label for="notify">Notifikasi pesan baru<small class="hint">Kotak kuning di pojok layar saat jendela tidak sedang dipakai. Tetap tampil sampai dibuka atau ditutup.</small></label>
       <select id="notify">${[['full', 'Nama dan isi pesan'], ['name', 'Nama saja'], ['off', 'Mati']].map(([v, t]) =>
         `<option value="${v}" ${state.me.notify === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+    <div class="set"><label for="sound">Bunyi pesan</label><div><button class="btn quiet" data-act="testSound">Dengarkan</button>
+      <select id="sound">${SOUNDS.map(([v, t]) => `<option value="${v}" ${(localStorage.sound || 'lonceng') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div></div>
+    <div class="set"><label for="remind">Buka aplikasi jika pesan belum dibalas<small class="hint">Jendela muncul di depan, tanpa mengganggu yang sedang Anda ketik di program lain</small></label>
+      <select id="remind">${[[5, 'Setelah 5 menit'], [15, 'Setelah 15 menit'], [30, 'Setelah 30 menit'], [60, 'Setelah 1 jam'], [0, 'Mati']].map(([v, t]) =>
+        `<option value="${v}" ${state.me.remind === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
     <div class="set"><label for="theme">Tema</label><select id="theme">${opt('system', 'Ikuti Windows')}${opt('light', 'Terang')}${opt('dark', 'Gelap')}</select></div></div>`;
 }
 
@@ -233,8 +239,14 @@ function update(toBottom = false) {
   if (state.page === 'files') loadFiles().catch(toast);
   if (state.page === 'settings') $('#update-row').innerHTML = updateHtml();
 }
+// Tulisan yang belum dikirim tidak hilang saat pindah percakapan atau halaman.
+const drafts = {};
+let shownChat = null;
 function render() {
+  if ($('#text')) drafts[shownChat] = $('#text').value;
   $('#page').innerHTML = PAGES[state.page]();
+  shownChat = state.chat;
+  if ($('#text')) $('#text').value = drafts[state.chat] ?? '';
   update(true);
   if (state.page === 'calls') loadCalls().catch(toast);
   if (state.page === 'settings') loadDevices().catch(toast);
@@ -255,6 +267,7 @@ async function refresh() {
       if (chat !== state.chat) { again = true; continue; }
       state.messages = messages;
       update();
+      renderCall();
       checkCallPeer();
       markRead();
     } while (again);
@@ -267,6 +280,8 @@ async function refresh() {
 
 // Hanya dianggap dibaca jika percakapannya terbuka dan jendela sedang dipakai.
 function markRead() {
+  // Selama panggilan, chat tertutup layar panggilan kecuali panelnya dibuka.
+  if (call && !document.body.classList.contains('call-chat')) return;
   if (state.page === 'chat' && state.chat && document.hasFocus() && person(state.chat)?.unread) {
     invoke('mark_read', { peer: state.chat }).catch(toast);
   }
@@ -301,6 +316,9 @@ const ACTIONS = {
   mic: toggleMic,
   camera: () => switchVideo('camera'),
   screen: () => switchVideo('screen'),
+  callChat: toggleCallChat,
+  mini: () => invoke('set_mini', { on: !mini }),
+  testSound: () => (localStorage.sound === 'none' ? toast('Bunyi pesan dimatikan') : playSound()),
   ...FILE_ACTIONS,
 };
 document.addEventListener('click', (e) => {
@@ -349,7 +367,9 @@ document.addEventListener('submit', (e) => {
 });
 document.addEventListener('change', (e) => {
   const { id, value } = e.target;
-  if (['mic', 'speaker', 'cam'].includes(id)) localStorage[id] = value;
+  if (['mic', 'speaker', 'cam', 'sound'].includes(id)) localStorage[id] = value;
+  if (id === 'sound') playSound().catch(toast);
+  if (id === 'remind') invoke('set_remind', { minutes: Number(value) }).catch(toast);
   if (id === 'notify') invoke('set_notify', { mode: value }).catch(toast);
   if (id === 'main-pc') {
     invoke('set_main_pc', { id: value })
@@ -361,6 +381,9 @@ document.addEventListener('change', (e) => {
   }
 });
 window.addEventListener('focus', markRead);
+// Jendela yang dimunculkan pengingat tidak selalu mendapat 'focus' saat akhirnya dipakai.
+document.addEventListener('pointerdown', markRead);
+document.addEventListener('keydown', markRead);
 
 document.documentElement.dataset.theme = localStorage.theme || 'system';
 (async () => {
@@ -368,7 +391,13 @@ document.documentElement.dataset.theme = localStorage.theme || 'system';
   await listen('progress', (e) => onProgress(e.payload));
   await listen('tauri://drag-drop', (e) => onDrop(e.payload.paths));
   await listen('update', (e) => showUpdating(e.payload.size ? `${percent(e.payload.done, e.payload.size)}%` : 'Mengunduh'));
-  await listen('open-chat', (e) => ACTIONS.open(e.payload).catch(toast));
+  await listen('open-chat', ({ payload: id }) => {
+    if (call) return showCallChat(id).catch(toast);
+    if (state.chat !== id || state.page !== 'chat') ACTIONS.open(id).catch(toast);
+  });
+  await listen('opened', markRead);
+  await listen('remind', (e) => toast(`Pesan dari ${person(e.payload)?.name ?? 'seseorang'} belum Anda balas`));
+  await listen('mini', (e) => onMini(e.payload));
   await listen('call', (e) => onSignal(e.payload).catch(toast));
   state.version = await window.__TAURI__.app.getVersion();
   Object.assign(state, await invoke('snapshot'));

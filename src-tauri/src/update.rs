@@ -1,12 +1,9 @@
 //! Update lewat internet: rilis terbaru di GitHub, alamatnya di tauri.conf.json.
 //! Setup hanya dijalankan jika tanda tangannya cocok dengan `pubkey` di sana.
 
-use crate::InCall;
-use std::{
-    sync::atomic::Ordering,
-    time::{Duration, Instant},
-};
-use tauri::{AppHandle, Emitter, State};
+use crate::call_window::in_call;
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter};
 use tauri_plugin_updater::{Error, Update, UpdaterExt};
 
 async fn find(app: &AppHandle) -> Result<Option<Update>, String> {
@@ -27,8 +24,8 @@ pub async fn check_update(app: AppHandle) -> Result<Option<String>, String> {
 
 /// Mengunduh, memeriksa tanda tangan, lalu menjalankan Setup. Setup membuka aplikasinya lagi.
 #[tauri::command]
-pub async fn install_update(app: AppHandle, call: State<'_, InCall>) -> Result<(), String> {
-    let free = || if call.0.load(Ordering::Relaxed) { Err("Selesaikan panggilan dulu, lalu update.".to_string()) } else { Ok(()) };
+pub async fn install_update(app: AppHandle) -> Result<(), String> {
+    let free = || if in_call(&app) { Err("Selesaikan panggilan dulu, lalu update.".to_string()) } else { Ok(()) };
     free()?;
     let mut update = find(&app).await?.ok_or("Aplikasi sudah versi terbaru.")?;
     // Batas 20 detik hanya untuk pemeriksaan. Unduhan boleh lama di internet yang lambat.

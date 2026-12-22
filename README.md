@@ -15,7 +15,8 @@ di jaringan lokal yang sama, tanpa internet.
 Sudah bisa: menemukan PC lain secara otomatis dan chat terenkripsi, termasuk
 pesan tertunda untuk PC yang sedang offline, telepon, auto answer khusus dari
 PC utama, berbagi file yang bisa dilanjutkan jika terputus, video call, berbagi
-layar, notifikasi Windows, serta Setup dengan tombol Update. Belum ada: grup.
+layar, notifikasi mencolok dengan bunyi pilihan, pengingat pesan yang belum dibalas,
+panggilan dalam jendela kecil, chat saat panggilan, serta Setup dengan tombol Update. Belum ada: grup.
 
 Internet hanya dipakai untuk memeriksa dan mengunduh update dari GitHub.
 

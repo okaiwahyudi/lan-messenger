@@ -4,7 +4,8 @@ Pemilik proyek masih baru memakai GitHub. Jawab dalam Bahasa Indonesia, ringkas.
 
 ## Keadaan sekarang
 Tahap 1 (penemuan, chat), 2 (telepon, auto answer), 3 (file), dan 4 (video call,
-berbagi layar, notifikasi Windows) selesai dan lulus uji
+berbagi layar, notifikasi, jendela kecil,
+chat saat panggilan) selesai dan lulus uji
 beberapa jendela di satu PC. Belum pernah diuji di dua PC berbeda (firewall, VLAN).
 
 - `ui/`: tampilan HTML/CSS/JS tanpa build. Bicara ke Rust lewat `invoke`.
@@ -14,7 +15,9 @@ beberapa jendela di satu PC. Belum pernah diuji di dua PC berbeda (firewall, VLA
   (Get + offset), jadi bisa dilanjutkan; hash BLAKE3 dicek di akhir.
 - `src-tauri/src/node.rs`: penemuan (UDP 47800), koneksi (TCP 47801), pengantaran pesan.
 - `src-tauri/src/link.rs`: enkripsi Noise XX. ID PC = kunci publiknya.
-- `src-tauri/src/toast.rs`: notifikasi Windows (pesan berdekatan digabung).
+- `src-tauri/src/notice.rs` + `ui/notice.*`: kotak notifikasi kuning, dan pengingat yang membuka
+  aplikasi jika pesan belum dibalas (bawaan 15 menit). Bunyi ada di `ui/sounds/`.
+- `src-tauri/src/call_window.rs`: jendela kecil (picture in picture) selama panggilan.
 - `src-tauri/src/update.rs`: tombol Update lewat GitHub Releases (tauri-plugin-updater).
 - `src-tauri/src/store.rs`: SQLite di `%APPDATA%/id.okai.lanmessenger`.
 
@@ -39,7 +42,11 @@ beberapa jendela di satu PC. Belum pernah diuji di dua PC berbeda (firewall, VLA
 - Auto answer: PC penerima memilih satu PC utama (disimpan sebagai kunci publik, bukan
   nama). Rust yang menentukan `auto`. Mikrofon penerima mati sampai menekan "Bicara";
   kamera tidak boleh pernah menyala otomatis. Jangan longgarkan aturan ini.
-- Tombol X hanya menyembunyikan ke tray. Keluar lewat menu ikon tray.
+- Tombol X hanya menyembunyikan ke tray. Keluar lewat menu ikon tray. Selama panggilan,
+  X dan minimize berarti jendela kecil.
+- Kotak notifikasi dan pengingat tidak boleh merebut ketikan dari program lain. Untuk tahu
+  jendela sedang dipakai, pakai `in_use`, bukan `is_focused` atau `document.hasFocus`.
+- Chat saat panggilan memakai halaman chat yang sama (kelas `call-chat`), bukan salinan.
 - `additionalBrowserArgs` di `tauri.conf.json` wajib: suara tanpa klik dan alamat IP
   asli di WebRTC (tanpa itu auto answer gagal).
 - File: harus disetujui penerima. Nama dari PC lain selalu lewat `safe_name`.

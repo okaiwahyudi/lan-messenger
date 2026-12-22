@@ -1,38 +1,46 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod call_window;
 mod files;
 mod link;
 mod node;
+mod notice;
 mod store;
-mod toast;
 mod update;
 
 use node::{now, Event, Node, Snapshot};
 use std::{
     net::Ipv4Addr,
     path::PathBuf,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
+    sync::Arc,
 };
 use store::{Call, FileRec, Message};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, State, UserAttentionType, WebviewWindow, WindowEvent,
+    AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent,
 };
 use tauri_plugin_dialog::DialogExt;
 
-/// Benar selama ada panggilan, supaya jendelanya tidak bisa tersembunyi.
-pub(crate) struct InCall(AtomicBool);
-
 pub(crate) fn open_window(app: &AppHandle) {
+    call_window::grow(app);
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
+        let _ = app.emit_to("main", "opened", ());
     }
+}
+
+/// Benar jika jendela ini yang sedang dipakai. `is_focused` tidak cukup: Windows juga menandai
+/// jendela yang dimunculkan pengingat sebagai aktif, padahal pengguna sedang di program lain.
+pub(crate) fn in_use(w: &WebviewWindow) -> bool {
+    // Hanya untuk uji coba otomatis dengan beberapa jendela sekaligus.
+    if std::env::var_os("LANMSG_DATA_DIR").and(std::env::var_os("LANMSG_UJI_BERSAMA")).is_some() {
+        return w.is_focused().unwrap_or(false);
+    }
+    let front = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+    w.hwnd().is_ok_and(|h| h.0 == front)
 }
 
 type App<'a> = State<'a, Arc<Node>>;
@@ -48,12 +56,18 @@ fn messages(node: App, peer: &str) -> Result<Vec<Message>, String> {
 }
 
 #[tauri::command]
-fn send(node: App, peer: &str, text: &str) -> Result<(), String> {
-    node.send(peer, text)
+fn send(app: AppHandle, node: App, peer: &str, text: &str) -> Result<(), String> {
+    node.send(peer, text)?;
+    notice::replied(&app, peer);
+    Ok(())
 }
 
 #[tauri::command]
-fn mark_read(node: App, peer: &str) -> Result<(), String> {
+fn mark_read(app: AppHandle, node: App, peer: &str) -> Result<(), String> {
+    if !app.get_webview_window("main").is_some_and(|w| in_use(&w)) {
+        return Ok(());
+    }
+    notice::seen(&app, peer);
     node.mark_read(peer)
 }
 
@@ -83,7 +97,10 @@ fn calls(node: App) -> Result<Vec<Call>, String> {
 }
 
 #[tauri::command]
-fn log_call(node: App, peer: String, out: bool, result: String, secs: i64, video: bool) -> Result<(), String> {
+fn log_call(app: AppHandle, node: App, peer: String, out: bool, result: String, secs: i64, video: bool) -> Result<(), String> {
+    if result == "done" {
+        notice::replied(&app, &peer);
+    }
     node.log_call(&Call { peer, out, result, ts: now() - secs * 1000, secs, video })
 }
 
@@ -93,25 +110,33 @@ fn set_notify(node: App, mode: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn set_remind(node: App, minutes: u64) -> Result<(), String> {
+    node.set_remind(minutes)
+}
+
+#[tauri::command]
 fn files(node: App) -> Result<Vec<FileRec>, String> {
     node.files()
 }
 
 /// Mengembalikan pesan kesalahan untuk file yang tidak bisa dikirim.
-fn send_all(node: &Node, peer: &str, paths: Vec<PathBuf>) -> Result<(), String> {
+fn send_all(app: &AppHandle, node: &Node, peer: &str, paths: Vec<PathBuf>) -> Result<(), String> {
+    if !paths.is_empty() {
+        notice::replied(app, peer);
+    }
     let errors: Vec<String> = paths.iter().filter_map(|p| node.send_file(peer, p).err()).collect();
     if errors.is_empty() { Ok(()) } else { Err(errors.join(" ")) }
 }
 
 #[tauri::command]
-fn send_files(node: App, peer: &str, paths: Vec<PathBuf>) -> Result<(), String> {
-    send_all(&node, peer, paths)
+fn send_files(app: AppHandle, node: App, peer: &str, paths: Vec<PathBuf>) -> Result<(), String> {
+    send_all(&app, &node, peer, paths)
 }
 
 #[tauri::command]
 async fn pick_files(window: WebviewWindow, node: App<'_>, peer: String) -> Result<(), String> {
     let picked = window.dialog().file().set_parent(&window).blocking_pick_files().unwrap_or_default();
-    send_all(&node, &peer, picked.into_iter().filter_map(|p| p.into_path().ok()).collect())
+    send_all(window.app_handle(), &node, &peer, picked.into_iter().filter_map(|p| p.into_path().ok()).collect())
 }
 
 #[tauri::command]
@@ -143,19 +168,6 @@ async fn open_file(node: App<'_>, peer: String, uid: String, folder: bool) -> Re
     done.map_err(|_| "File tidak bisa dibuka.".into())
 }
 
-/// Jendela tetap di depan selama panggilan masuk atau berlangsung.
-#[tauri::command]
-fn in_call(app: AppHandle, state: State<InCall>, on: bool) {
-    state.0.store(on, Ordering::Relaxed);
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.set_always_on_top(on);
-        if on {
-            let _ = w.unminimize();
-            let _ = w.show();
-        }
-    }
-}
-
 fn main() {
     // Untuk uji coba: folder data lain = "PC" lain, sehingga dua jendela bisa saling chat.
     let test_dir = std::env::var_os("LANMSG_DATA_DIR").map(PathBuf::from);
@@ -172,31 +184,21 @@ fn main() {
             None => app.path().app_data_dir()?,
         };
         let handle = app.handle().clone();
-        let _ = std::fs::create_dir_all(&dir).and_then(|_| toast::register(&dir));
-        let pending: &'static toast::Pending = Box::leak(Box::default());
+        app.manage(notice::Notices::default());
+        app.manage(call_window::CallWindow::default());
         let notify = move |e: Event| match e {
             Event::Changed => drop(handle.emit("changed", ())),
             Event::Call(c) => drop(handle.emit("call", c)),
             Event::Progress { peer, uid, me, done } => {
                 drop(handle.emit("progress", serde_json::json!({ "peer": peer, "uid": uid, "me": me, "done": done })))
             }
-            Event::NewMessage { peer, name, text } => {
-                let Some(w) = handle.get_webview_window("main") else { return };
-                if w.is_focused().unwrap_or(false) {
-                    return;
-                }
-                let _ = w.request_user_attention(Some(UserAttentionType::Informational));
-                let mode = handle.try_state::<Arc<Node>>().map_or("full".into(), |n| n.notify_mode());
-                if mode != "off" {
-                    pending.add(handle.clone(), peer, name, text, mode == "full");
-                }
-            }
+            Event::NewMessage { peer, name, text } => notice::message(&handle, peer, name, text),
         };
         let downloads = app.path().download_dir().unwrap_or_else(|_| dir.clone()).join("LAN Messenger");
         let node = tauri::async_runtime::block_on(Node::start(&dir, Ipv4Addr::UNSPECIFIED, true, downloads, notify))
             .map_err(|e| e as Box<dyn std::error::Error>)?;
         app.manage(node);
-        app.manage(InCall(AtomicBool::new(false)));
+        notice::start_reminder(app.handle().clone());
 
         let menu = Menu::with_items(
             app,
@@ -224,12 +226,29 @@ fn main() {
     })
     // Tombol X hanya menyembunyikan, supaya chat dan auto answer tetap bekerja.
     .on_window_event(|w, e| {
-        if let WindowEvent::CloseRequested { api, .. } = e {
-            api.prevent_close();
-            let _ = if w.state::<InCall>().0.load(Ordering::Relaxed) { w.minimize() } else { w.hide() };
+        if w.label() != "main" {
+            return;
+        }
+        let app = w.app_handle();
+        let small = match e {
+            WindowEvent::CloseRequested { api, .. } => {
+                api.prevent_close();
+                if !call_window::in_call(app) {
+                    let _ = w.hide();
+                }
+                true
+            }
+            WindowEvent::Resized(_) => w.is_minimized().unwrap_or(false),
+            _ => false,
+        };
+        // Selama panggilan, menutup atau mengecilkan jendela berarti picture in picture.
+        if small && call_window::in_call(app) {
+            let app = app.clone();
+            std::thread::spawn(move || call_window::shrink(&app));
         }
     })
-    .invoke_handler(tauri::generate_handler![snapshot, messages, send, mark_read, set_name, add_ip, set_main_pc, signal, calls, log_call, in_call, set_notify, files, send_files,
+    .invoke_handler(tauri::generate_handler![snapshot, messages, send, mark_read, set_name, add_ip, set_main_pc, signal, calls, log_call, call_window::set_in_call, call_window::set_mini,
+        set_notify, set_remind, notice::notices, notice::notice_open, notice::notice_close, files, send_files,
         pick_files, pick_folder, accept_file, cancel_file, open_file, update::check_update, update::install_update])
     .run(tauri::generate_context!())
     .expect("LAN Messenger gagal dijalankan");

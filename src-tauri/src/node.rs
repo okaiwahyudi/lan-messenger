@@ -90,6 +90,8 @@ pub struct Me {
     pub folder: String,
     /// Notifikasi Windows: full, name, atau off.
     pub notify: String,
+    /// Menit sebelum aplikasi terbuka karena pesan belum dibalas. 0 berarti mati.
+    pub remind: u64,
 }
 
 #[derive(Serialize)]
@@ -338,6 +340,8 @@ impl Node {
             if hello && !joined {
                 joined = true;
                 self.conns.lock().unwrap().entry(id.clone()).or_default().push(Conn { no, ip, tx: link.tx.clone() });
+                // Diulang karena nama bisa saja diganti selama koneksi ini dibuat.
+                let _ = link.tx.send(self.hello());
                 self.flush(&id);
                 (self.notify)(Event::Changed);
             }
@@ -468,6 +472,16 @@ impl Node {
         self.store.get("notify").ok().flatten().unwrap_or_else(|| "full".into())
     }
 
+    pub fn remind(&self) -> u64 {
+        self.store.get("remind").ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(15)
+    }
+
+    pub fn set_remind(&self, minutes: u64) -> Result<(), String> {
+        self.store.set("remind", &minutes.min(24 * 60).to_string()).map_err(|e| e.to_string())?;
+        (self.notify)(Event::Changed);
+        Ok(())
+    }
+
     pub fn set_notify_mode(&self, mode: &str) -> Result<(), String> {
         if !["full", "name", "off"].contains(&mode) {
             return Err("Pilihan notifikasi tidak dikenal.".into());
@@ -526,7 +540,7 @@ impl Node {
         for p in &mut people {
             p.online = self.online(&p.id);
         }
-        Ok(Snapshot { me: Me { id: self.id.clone(), name: self.name(), pc: env("COMPUTERNAME"), ip: local_ip(), main_pc: self.main_pc(), folder: self.folder().to_string_lossy().into(), notify: self.notify_mode() }, people })
+        Ok(Snapshot { me: Me { id: self.id.clone(), name: self.name(), pc: env("COMPUTERNAME"), ip: local_ip(), main_pc: self.main_pc(), folder: self.folder().to_string_lossy().into(), notify: self.notify_mode(), remind: self.remind() }, people })
     }
 
     pub fn messages(&self, peer: &str) -> Result<Vec<Message>, String> {
@@ -759,6 +773,24 @@ mod tests {
             assert_eq!(safe_name(raw), want, "{raw}");
         }
         assert!(safe_name(&("x".repeat(500) + ".pdf")).ends_with("x.pdf"));
+    }
+
+    #[tokio::test]
+    async fn nama_yang_diganti_saat_menyambung_tetap_sampai() {
+        let d = Dir::new();
+        let a = node(&d).await;
+        let stream = TcpStream::connect(addr(&a)).await.unwrap();
+        let (_, mut r, mut w) = handshake(stream, &link::new_keys().unwrap().0, true).await.unwrap();
+        let mut next_name = async || loop {
+            if let Out::Wire(Wire::Hello { name, .. }) = timeout(Duration::from_secs(3), r.recv()).await.unwrap().unwrap() {
+                return name;
+            }
+        };
+        next_name().await;
+        // Perkenalan pertama sudah terkirim, tetapi koneksinya belum resmi.
+        a.set_name("Nama Baru").unwrap();
+        w.send(&Out::Wire(Wire::Hello { name: "Uji".into(), pc: "UJI".into() })).await.unwrap();
+        assert_eq!(next_name().await, "Nama Baru");
     }
 
     #[tokio::test]

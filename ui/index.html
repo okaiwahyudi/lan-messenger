@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LAN Messenger</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <nav class="rail" aria-label="Menu utama">
+    <div class="rail-menu" id="menu"></div>
+    <button class="me" data-act="page" data-id="settings" aria-label="Profil saya" id="me"></button>
+  </nav>
+  <div class="page" id="page"></div>
+  <div class="call" id="call" role="dialog" aria-label="Panggilan" hidden></div>
+  <div class="toast" id="toast" role="status"></div>
+  <input type="file" id="picker" multiple hidden>
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

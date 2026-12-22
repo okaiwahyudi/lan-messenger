@@ -1,0 +1,10 @@
+node_modules/
+target/
+dist/
+*.exe
+*.db
+*.sqlite
+*.key
+*.pem
+.env
+*.log

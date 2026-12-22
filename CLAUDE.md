@@ -7,9 +7,11 @@ Pemilik proyek masih baru memakai GitHub. Jawab dalam Bahasa Indonesia, ringkas.
 - Belum ada kode jaringan.
 - Auto answer belum ada di tampilan.
 
+## Keputusan
+- Teknologi: Rust + Tauri, memakai tampilan di `ui/`. Panggilan lewat WebRTC di WebView2.
+- Butuh Rust (MSVC) dan Visual Studio Build Tools (C++) di tiap PC pengembangan.
+
 ## Sudah dibahas, belum diputuskan
-- Teknologi: saran terakhir Rust + Tauri (memakai `ui/` yang ada).
-  Alternatif: Electron, atau Rust + egui (tampilan harus ditulis ulang).
 - Auto answer: penerima yang memverifikasi kunci PC utama. Usulan: speaker
   langsung aktif, mikrofon penerima tetap mati sampai menekan "Bicara",
   kamera tidak pernah otomatis.

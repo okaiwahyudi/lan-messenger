@@ -1,9 +1,12 @@
 //! Update lewat internet: rilis terbaru di GitHub, alamatnya di tauri.conf.json.
 //! Setup hanya dijalankan jika tanda tangannya cocok dengan `pubkey` di sana.
 
-use crate::call_window::in_call;
-use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter};
+use crate::{call_window::in_call, node::Node};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Error, Update, UpdaterExt};
 
 async fn find(app: &AppHandle) -> Result<Option<Update>, String> {
@@ -49,5 +52,10 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
         })?;
     free()?;
     // Jika berhasil, aplikasi ini langsung ditutup oleh Setup.
-    update.install(setup).map_err(|e| format!("Setup tidak bisa dijalankan: {e}"))
+    let node = app.state::<Arc<Node>>();
+    node.set_reopen(true);
+    update.install(setup).map_err(|e| {
+        node.set_reopen(false);
+        format!("Setup tidak bisa dijalankan: {e}")
+    })
 }

@@ -232,6 +232,8 @@ function settingsPage() {
     <h2 class="group">Aplikasi</h2>
     <div class="set"><span>LAN Messenger<small class="hint">Dibuat oleh</small></span><strong class="author">Okai Wahyudi</strong></div>
     <div class="set"><span>Versi ${esc(state.version)}<small class="hint">Saat update, aplikasi tertutup sebentar lalu terbuka lagi. Chat dan pengaturan tetap ada.</small></span><span id="update-row">${updateHtml()}</span></div>
+    <div class="set"><label for="startup">Buka otomatis saat PC menyala<small class="hint">Langsung siap di ikon dekat jam, tanpa menampilkan jendela</small></label>
+      <select id="startup"><option value="on">Aktif</option><option value="off">Mati</option></select></div>
     <div class="set"><label for="notify">Notifikasi pesan baru<small class="hint">Kotak kuning di pojok layar saat jendela tidak sedang dipakai. Tetap tampil sampai dibuka atau ditutup.</small></label>
       <select id="notify">${[['full', 'Nama dan isi pesan'], ['name', 'Nama saja'], ['off', 'Mati']].map(([v, t]) =>
         `<option value="${v}" ${state.me.notify === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
@@ -269,7 +271,10 @@ function render() {
   if ($('#text')) $('#text').value = drafts[state.chat] ?? '';
   update(true);
   if (state.page === 'calls') loadCalls().catch(toast);
-  if (state.page === 'settings') loadDevices().catch(toast);
+  if (state.page === 'settings') {
+    loadDevices().catch(toast);
+    invoke('startup').then((on) => { if ($('#startup')) $('#startup').value = on ? 'on' : 'off'; }).catch(toast);
+  }
 }
 
 /* ---------- Data ---------- */
@@ -394,6 +399,7 @@ document.addEventListener('change', (e) => {
   if (['mic', 'speaker', 'cam', 'sound', ...CHOICES].includes(id)) localStorage[id] = value;
   if (id === 'sound') playSound().catch(toast);
   if (id === 'remind') invoke('set_remind', { minutes: Number(value) }).catch(toast);
+  if (id === 'startup') invoke('set_startup', { on: value === 'on' }).catch(toast);
   if (id === 'notify') invoke('set_notify', { mode: value }).catch(toast);
   if (id === 'main-pc') {
     invoke('set_main_pc', { id: value })

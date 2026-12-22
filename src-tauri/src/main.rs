@@ -7,6 +7,7 @@ mod link;
 mod node;
 mod notice;
 mod screen;
+mod startup;
 mod store;
 mod update;
 
@@ -225,6 +226,8 @@ fn main() {
         let downloads = app.path().download_dir().unwrap_or_else(|_| dir.clone()).join("LAN Messenger");
         let node = tauri::async_runtime::block_on(Node::start(&dir, Ipv4Addr::UNSPECIFIED, true, downloads, notify))
             .map_err(|e| e as Box<dyn std::error::Error>)?;
+        startup::first_run(&node);
+        let quiet = startup::quiet(&node);
         app.manage(node);
         notice::start_reminder(app.handle().clone());
 
@@ -250,6 +253,10 @@ fn main() {
                 }
             })
             .build(app)?;
+        // Jendelanya dibuat tersembunyi (visible: false), supaya tidak berkedip saat mulai otomatis.
+        if !quiet {
+            open_window(app.handle());
+        }
         Ok(())
     })
     // Tombol X hanya menyembunyikan, supaya chat dan auto answer tetap bekerja.
@@ -278,7 +285,7 @@ fn main() {
     .invoke_handler(tauri::generate_handler![snapshot, messages, send, create_group, add_members, remove_member, leave_group, mark_read, set_name, add_ip, set_main_pc, signal, calls, log_call, call_window::set_in_call, call_window::set_mini, call_window::set_bar,
         screen::screens, screen::screen_thumb, screen::screen_frame,
         set_notify, set_remind, notice::notices, notice::notice_open, notice::notice_close, files, send_files,
-        pick_files, pick_folder, accept_file, cancel_file, open_file, update::check_update, update::install_update])
+        pick_files, pick_folder, accept_file, cancel_file, open_file, startup::startup, startup::set_startup, update::check_update, update::install_update])
     .run(tauri::generate_context!())
     .expect("LAN Messenger gagal dijalankan");
 }

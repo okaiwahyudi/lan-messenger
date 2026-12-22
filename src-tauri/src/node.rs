@@ -498,6 +498,24 @@ impl Node {
         self.store.get("notify").ok().flatten().unwrap_or_else(|| "full".into())
     }
 
+    /// Benar hanya pada panggilan pertama untuk `key`, juga setelah aplikasi dibuka ulang.
+    pub fn once(&self, key: &str) -> bool {
+        matches!(self.store.get(key), Ok(None)) && self.store.set(key, "1").is_ok()
+    }
+
+    /// Aplikasi akan dibuka lagi oleh Setup, dan jendelanya harus tampil.
+    pub fn set_reopen(&self, on: bool) {
+        let _ = self.store.set("reopen", if on { "1" } else { "0" });
+    }
+
+    pub fn take_reopen(&self) -> bool {
+        let on = self.store.get("reopen").ok().flatten().as_deref() == Some("1");
+        if on {
+            self.set_reopen(false);
+        }
+        on
+    }
+
     pub fn remind(&self) -> u64 {
         self.store.get("remind").ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(15)
     }

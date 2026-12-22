@@ -23,6 +23,8 @@ beberapa jendela di satu PC. Chat grup (teks) juga selesai dan lulus uji yang sa
 - `src-tauri/src/call_window.rs`: bar kecil di atas program lain dan tombol pintas selama panggilan.
 - `src-tauri/src/screen.rs`: mengambil gambar layar (GDI) untuk Bagikan layar. `getDisplayMedia`
   tidak dipakai: jendela pilihannya tidak pernah muncul di WebView2 159 dan mengunci tombol.
+- `src-tauri/src/startup.rs`: mulai otomatis bersama Windows (registry HKCU Run, argumen `--tray`).
+  Dinyalakan sekali untuk aplikasi yang dipasang lewat Setup, lalu mengikuti pilihan di Pengaturan.
 - `src-tauri/src/update.rs`: tombol Update lewat GitHub Releases (tauri-plugin-updater).
 - `src-tauri/src/store.rs`: SQLite di `%APPDATA%/id.okai.lanmessenger`.
 

@@ -8,6 +8,7 @@ use crate::{
     groups::is_group,
     link::{self, handshake, Out, Res, Wire},
     store::{Call, Contact, FileRec, Group, Member, Message, Store},
+    upstream,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -32,6 +33,8 @@ pub const MAX_TEXT: usize = 4000;
 const MAX_NAME: usize = 40;
 
 const BEACON_EVERY: Duration = Duration::from_secs(3);
+/// Jeda bertanya ke jaringan di atas router sendiri.
+const ASK_EVERY: Duration = Duration::from_secs(60);
 const PING_EVERY: Duration = Duration::from_secs(5);
 /// Tanpa kabar selama ini, koneksi dianggap putus.
 const SILENCE: Duration = Duration::from_secs(16);
@@ -85,7 +88,15 @@ struct Beacon {
     app: String,
     id: String,
     port: u16,
+    /// Kosong untuk siaran biasa. Versi 0.4.1 ke bawah mengabaikan isinya.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    kind: String,
 }
+
+/// Pertanyaan dari balik router lain. Penanya tidak bisa dihubungi, jadi cukup dijawab.
+const ASK: &str = "ask";
+/// Jawabannya. Penanya yang membuka koneksi.
+const HERE: &str = "here";
 
 #[derive(Serialize)]
 pub struct Me {
@@ -194,6 +205,7 @@ impl Node {
             s.bind(&SocketAddr::from((Ipv4Addr::UNSPECIFIED, UDP_PORT)).into())?;
             let udp = Arc::new(UdpSocket::from_std(s.into())?);
             tokio::spawn(node.clone().announce(udp.clone()));
+            tokio::spawn(node.clone().ask_upstream(udp.clone()));
             tokio::spawn(node.clone().listen(udp));
         }
         Ok(node)
@@ -201,9 +213,35 @@ impl Node {
 
     /* ---------- Menemukan PC lain ---------- */
 
+    fn beacon(&self, kind: &str) -> Vec<u8> {
+        serde_json::to_vec(&Beacon { app: "lan-messenger".into(), id: self.id.clone(), port: self.port, kind: kind.into() }).unwrap()
+    }
+
+    /// PC di balik router lain bisa menghubungi jaringan di atasnya, tetapi tidak sebaliknya.
+    async fn ask_upstream(self: Arc<Self>, udp: Arc<UdpSocket>) {
+        let mut tick = interval(ASK_EVERY);
+        loop {
+            tick.tick().await;
+            let own: Vec<_> = if_addrs::get_if_addrs().unwrap_or_default().iter()
+                .filter_map(|i| match i.ip() { IpAddr::V4(ip) => Some(ip), _ => None }).collect();
+            let hosts = tokio::task::spawn_blocking(move || upstream::find(&own)).await.unwrap_or_default();
+            self.ask(&udp, hosts.into_iter().map(|ip| (ip, UDP_PORT).into())).await;
+        }
+    }
+
+    async fn ask(&self, udp: &UdpSocket, to: impl Iterator<Item = SocketAddr>) {
+        let data = self.beacon(ASK);
+        for (i, addr) in to.enumerate() {
+            let _ = udp.send_to(&data, addr).await;
+            // Sedikit demi sedikit, supaya router kecil tidak kewalahan.
+            if i % 8 == 7 {
+                sleep(Duration::from_millis(30)).await;
+            }
+        }
+    }
+
     async fn announce(self: Arc<Self>, udp: Arc<UdpSocket>) {
-        let beacon = Beacon { app: "lan-messenger".into(), id: self.id.clone(), port: self.port };
-        let data = serde_json::to_vec(&beacon).unwrap();
+        let data = self.beacon("");
         let mut tick = interval(BEACON_EVERY);
         loop {
             tick.tick().await;
@@ -227,12 +265,28 @@ impl Node {
     async fn listen(self: Arc<Self>, udp: Arc<UdpSocket>) {
         let mut buf = [0; 1024];
         loop {
-            let Ok((n, from)) = udp.recv_from(&mut buf).await else {
-                sleep(Duration::from_millis(200)).await;
-                continue;
+            let (n, from) = match udp.recv_from(&mut buf).await {
+                Ok(got) => got,
+                // Windows melaporkan alamat yang tidak punya aplikasi ini sebagai galat di sini.
+                Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => continue,
+                Err(_) => {
+                    sleep(Duration::from_millis(200)).await;
+                    continue;
+                }
             };
             let Ok(b) = serde_json::from_slice::<Beacon>(&buf[..n]) else { continue };
-            if b.app != "lan-messenger" || b.id == self.id || b.id.len() != 64 || self.online(&b.id) {
+            if b.app != "lan-messenger" || b.id == self.id || b.id.len() != 64 {
+                continue;
+            }
+            if b.kind == ASK {
+                let _ = udp.send_to(&self.beacon(HERE), from).await;
+                continue;
+            }
+            if self.online(&b.id) {
+                continue;
+            }
+            if b.kind == HERE {
+                self.dial_later((from.ip(), b.port).into(), Some(b.id));
                 continue;
             }
             // ID yang lebih kecil menelepon dulu supaya tidak terbentuk dua koneksi.
@@ -660,6 +714,24 @@ pub(crate) mod tests {
             sleep(Duration::from_millis(25)).await;
         }
         panic!("tidak tercapai: {what}");
+    }
+
+    #[tokio::test]
+    async fn pc_di_atas_router_ditemukan_dengan_bertanya() {
+        for _ in 0..3 {
+            let (da, db) = (Dir::new(), Dir::new());
+            let (a, b) = (node(&da).await, node(&db).await);
+            let udp = || async { Arc::new(UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap()) };
+            let (ua, ub) = (udp().await, udp().await);
+            let empty = udp().await.local_addr().unwrap();
+            tokio::spawn(a.clone().listen(ua.clone()));
+            tokio::spawn(b.clone().listen(ub.clone()));
+            // Kebanyakan alamat tidak punya aplikasi ini. Itu tidak boleh mengganggu.
+            a.ask(&ua, [empty, empty, ub.local_addr().unwrap(), empty].into_iter()).await;
+            until("tersambung", || a.online(&b.id) && b.online(&a.id)).await;
+            // Yang ditanyai tidak mencoba menghubungi balik.
+            assert!(b.dialed.lock().unwrap().is_empty());
+        }
     }
 
     #[tokio::test]

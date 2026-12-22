@@ -10,6 +10,7 @@ mod screen;
 mod startup;
 mod store;
 mod update;
+mod upstream;
 
 use node::{now, Event, Node, Snapshot};
 use std::{

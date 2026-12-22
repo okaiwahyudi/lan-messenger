@@ -2,10 +2,13 @@
 //!
 //! Status pesan keluar : wait (belum diterima) -> sent (diterima) -> read (dibaca)
 //! Status pesan masuk  : new (belum dibaca) -> seen (dibaca, tanda baca belum dikirim) -> done
+//!
+//! Pesan grup memakai tabel yang sama dengan `peer` = ID grup dan `sender` = pengirimnya. Status per
+//! anggota ada di group_out. Status 'note' berarti catatan grup, misalnya "Anda menambahkan Budi".
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
-use std::{path::Path, sync::Mutex};
+use std::{collections::HashMap, path::Path, sync::Mutex};
 
 pub type Db<T> = rusqlite::Result<T>;
 
@@ -20,6 +23,41 @@ pub struct Message {
     pub status: String,
     /// Terisi jika pesan ini adalah file. `text` berisi namanya.
     pub file: Option<FileInfo>,
+    /// ID pengirim pesan grup dari orang lain. Kosong untuk chat biasa.
+    pub sender: String,
+    /// Hanya untuk pesan grup dari PC ini.
+    pub tally: Option<Tally>,
+}
+
+/// Dari `total` anggota, berapa yang sudah menerima dan membaca.
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+pub struct Tally {
+    pub got: i64,
+    pub read: i64,
+    pub total: i64,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct Member {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct Group {
+    pub id: String,
+    pub name: String,
+    pub owner: String,
+    pub rev: i64,
+    /// in (anggota), out (dikeluarkan, riwayat masih terlihat), atau left (keluar, disembunyikan)
+    pub state: String,
+    /// Pengelola yang belum tahu bahwa PC ini keluar. Kosong jika tidak ada.
+    #[serde(skip)]
+    pub leave_to: String,
+    pub members: Vec<Member>,
+    pub unread: i64,
+    pub order: i64,
+    pub last: Option<Message>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -30,7 +68,7 @@ pub struct FileInfo {
 
 impl Message {
     pub fn new(uid: String, me: bool, text: String, ts: i64, status: &str) -> Self {
-        Message { uid, me, text, ts, status: status.into(), file: None }
+        Message { uid, me, text, ts, status: status.into(), file: None, sender: String::new(), tally: None }
     }
 }
 
@@ -93,7 +131,7 @@ pub struct Call {
     pub video: bool,
 }
 
-const MSG_COLS: &str = "m.uid, m.mine, m.text, m.ts, m.status, f.size, f.state";
+const MSG_COLS: &str = "m.uid, m.mine, m.text, m.ts, m.status, f.size, f.state, m.sender";
 const MSG_FROM: &str = "messages m LEFT JOIN files f ON f.peer=m.peer AND f.mine=m.mine AND f.uid=m.uid";
 
 fn message(r: &rusqlite::Row) -> Db<Message> {
@@ -102,7 +140,7 @@ fn message(r: &rusqlite::Row) -> Db<Message> {
         Some(n) => Some(FileInfo { size: n as u64, state: r.get(6)? }),
         None => None,
     };
-    Ok(Message { uid: r.get(0)?, me: r.get(1)?, text: r.get(2)?, ts: r.get(3)?, status: r.get(4)?, file })
+    Ok(Message { uid: r.get(0)?, me: r.get(1)?, text: r.get(2)?, ts: r.get(3)?, status: r.get(4)?, file, sender: r.get(7)?, tally: None })
 }
 
 impl Store {
@@ -126,12 +164,25 @@ impl Store {
                peer TEXT NOT NULL, mine INTEGER NOT NULL, uid TEXT NOT NULL, name TEXT NOT NULL,
                size INTEGER NOT NULL, path TEXT NOT NULL, state TEXT NOT NULL, ts INTEGER NOT NULL,
                told INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(peer, mine, uid));
+             CREATE TABLE IF NOT EXISTS groups(
+               id TEXT PRIMARY KEY, name TEXT NOT NULL, owner TEXT NOT NULL, rev INTEGER NOT NULL,
+               state TEXT NOT NULL, leave_to TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS group_members(
+               gid TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, pos INTEGER NOT NULL, PRIMARY KEY(gid, id));
+             CREATE TABLE IF NOT EXISTS group_tell(gid TEXT NOT NULL, member TEXT NOT NULL, PRIMARY KEY(gid, member));
+             CREATE TABLE IF NOT EXISTS group_out(
+               gid TEXT NOT NULL, uid TEXT NOT NULL, member TEXT NOT NULL, state TEXT NOT NULL, PRIMARY KEY(gid, uid, member));
+             CREATE INDEX IF NOT EXISTS group_out_wait ON group_out(member, state);
              UPDATE files SET state='paused' WHERE state='active';
              CREATE INDEX IF NOT EXISTS messages_peer ON messages(peer, n);",
         )?;
         // Database dari versi sebelum ada video call.
         if c.prepare("SELECT video FROM calls").is_err() {
             c.execute_batch("ALTER TABLE calls ADD COLUMN video INTEGER NOT NULL DEFAULT 0")?;
+        }
+        // Database dari versi sebelum ada grup.
+        if c.prepare("SELECT sender FROM messages").is_err() {
+            c.execute_batch("ALTER TABLE messages ADD COLUMN sender TEXT NOT NULL DEFAULT ''")?;
         }
         Ok(Store(Mutex::new(c)))
     }
@@ -185,8 +236,8 @@ impl Store {
     pub fn add_message(&self, peer: &str, m: &Message) -> Db<bool> {
         self.db()
             .execute(
-                "INSERT OR IGNORE INTO messages(peer, uid, mine, text, ts, status) VALUES(?,?,?,?,?,?)",
-                params![peer, m.uid, m.me, m.text, m.ts, m.status],
+                "INSERT OR IGNORE INTO messages(peer, uid, mine, text, ts, status, sender) VALUES(?,?,?,?,?,?,?)",
+                params![peer, m.uid, m.me, m.text, m.ts, m.status, m.sender],
             )
             .map(|n| n > 0)
     }
@@ -352,15 +403,161 @@ impl Store {
                 })
             })?
             .collect::<Db<Vec<_>>>()?;
-        let mut last = db.prepare(&format!("SELECT {MSG_COLS}, m.n FROM {MSG_FROM} WHERE m.peer=? ORDER BY m.n DESC LIMIT 1"))?;
-        let mut unread = db.prepare("SELECT COUNT(*) FROM messages WHERE peer=? AND mine=0 AND status='new'")?;
         for c in &mut list {
-            if let Some((m, n)) = last.query_row([&c.id], |r| Ok((message(r)?, r.get(7)?))).optional()? {
-                c.last = Some(m);
-                c.order = n;
-            }
-            c.unread = unread.query_row([&c.id], |r| r.get(0))?;
+            (c.last, c.order, c.unread) = summary(&db, &c.id)?;
         }
         Ok(list)
     }
+
+    /* ---------- Grup ---------- */
+
+    pub fn group(&self, id: &str) -> Db<Option<Group>> {
+        load_group(&self.db(), id)
+    }
+
+    /// Grup yang terlihat di daftar chat.
+    pub fn groups(&self) -> Db<Vec<Group>> {
+        let db = self.db();
+        let mut list = load_groups(&db, "SELECT id FROM groups WHERE state<>'left' ORDER BY name COLLATE NOCASE", "")?;
+        for g in &mut list {
+            (g.last, g.order, g.unread) = summary(&db, &g.id)?;
+        }
+        Ok(list)
+    }
+
+    /// Menyimpan daftar anggota, siapa yang perlu diberi tahu, dan catatannya sekaligus.
+    /// `reset` melupakan pemberitahuan lama: daftar ini datang dari pengelola lain.
+    pub fn save_group(&self, g: &Group, tell: &[String], reset: bool, notes: &[String], now: i64) -> Db<()> {
+        let mut db = self.db();
+        let t = db.transaction()?;
+        t.execute("INSERT OR REPLACE INTO groups(id, name, owner, rev, state, leave_to) VALUES(?,?,?,?,?,?)",
+            params![g.id, g.name, g.owner, g.rev, g.state, g.leave_to])?;
+        t.execute("DELETE FROM group_members WHERE gid=?", [&g.id])?;
+        for (i, m) in g.members.iter().enumerate() {
+            t.execute("INSERT INTO group_members(gid, id, name, pos) VALUES(?,?,?,?)", params![g.id, m.id, m.name, i as i64])?;
+        }
+        if reset {
+            t.execute("DELETE FROM group_tell WHERE gid=?", [&g.id])?;
+        }
+        for id in tell {
+            t.execute("INSERT OR IGNORE INTO group_tell(gid, member) VALUES(?,?)", [&g.id, id])?;
+        }
+        // Pesan yang belum sampai tidak lagi dikirim ke bekas anggota, atau oleh bekas anggota.
+        t.execute(
+            "DELETE FROM group_out WHERE gid=?1 AND state='wait'
+             AND (?2<>'in' OR member NOT IN (SELECT id FROM group_members WHERE gid=?1))",
+            [&g.id, &g.state],
+        )?;
+        for text in notes {
+            t.execute("INSERT INTO messages(peer, uid, mine, text, ts, status) VALUES(?,?,1,?,?,'note')",
+                params![g.id, uuid::Uuid::new_v4().to_string(), text, now])?;
+        }
+        t.commit()
+    }
+
+    /// Grup yang daftar terbarunya belum diterima orang ini.
+    pub fn groups_to_tell(&self, member: &str) -> Db<Vec<Group>> {
+        load_groups(&self.db(), "SELECT gid FROM group_tell WHERE member=?1", member)
+    }
+
+    pub fn group_told(&self, group: &str, member: &str, rev: i64) -> Db<()> {
+        self.db()
+            .execute(
+                "DELETE FROM group_tell WHERE gid=?1 AND member=?2 AND (SELECT rev FROM groups WHERE id=?1)<=?3",
+                params![group, member, rev],
+            )
+            .map(drop)
+    }
+
+    pub fn groups_leaving(&self, owner: &str) -> Db<Vec<String>> {
+        let db = self.db();
+        let mut q = db.prepare("SELECT id FROM groups WHERE leave_to=?")?;
+        let rows = q.query_map([owner], |r| r.get(0))?;
+        rows.collect()
+    }
+
+    pub fn add_group_message(&self, group: &str, m: &Message, to: &[String]) -> Db<()> {
+        let mut db = self.db();
+        let t = db.transaction()?;
+        t.execute("INSERT INTO messages(peer, uid, mine, text, ts, status) VALUES(?,?,1,?,?,?)",
+            params![group, m.uid, m.text, m.ts, m.status])?;
+        for id in to {
+            t.execute("INSERT INTO group_out(gid, uid, member, state) VALUES(?,?,?,'wait')", [group, &m.uid, id])?;
+        }
+        t.commit()
+    }
+
+    /// Pesan grup dari PC ini yang belum diterima orang ini: (grup, pesan).
+    pub fn group_waiting(&self, member: &str) -> Db<Vec<(String, Message)>> {
+        let db = self.db();
+        let mut q = db.prepare(
+            "SELECT m.peer, m.uid, m.text, m.ts FROM group_out o JOIN messages m ON m.peer=o.gid AND m.mine=1 AND m.uid=o.uid
+             WHERE o.member=? AND o.state='wait' ORDER BY m.n",
+        )?;
+        let rows = q.query_map([member], |r| Ok((r.get(0)?, Message::new(r.get(1)?, true, r.get(2)?, r.get(3)?, "sent"))))?;
+        rows.collect()
+    }
+
+    pub fn group_got(&self, group: &str, uid: &str, member: &str) -> Db<()> {
+        self.db()
+            .execute("UPDATE group_out SET state='sent' WHERE gid=? AND uid=? AND member=? AND state='wait'", [group, uid, member])
+            .map(drop)
+    }
+
+    pub fn group_read(&self, group: &str, uid: &str, member: &str) -> Db<()> {
+        self.db().execute("UPDATE group_out SET state='read' WHERE gid=? AND uid=? AND member=?", [group, uid, member]).map(drop)
+    }
+
+    pub fn tallies(&self, group: &str) -> Db<HashMap<String, Tally>> {
+        let db = self.db();
+        let mut q = db.prepare("SELECT uid, SUM(state<>'wait'), SUM(state='read'), COUNT(*) FROM group_out WHERE gid=? GROUP BY uid")?;
+        let rows = q.query_map([group], |r| Ok((r.get(0)?, Tally { got: r.get(1)?, read: r.get(2)?, total: r.get(3)? })))?;
+        rows.collect()
+    }
+
+    /// Pesan grup yang sudah dibaca tetapi pengirimnya belum diberi tahu: (grup, uid, pengirim).
+    pub fn group_receipts(&self, group_or_sender: &str) -> Db<Vec<(String, String, String)>> {
+        let db = self.db();
+        let mut q = db.prepare(
+            "SELECT peer, uid, sender FROM messages WHERE mine=0 AND status='seen' AND sender<>'' AND (peer=?1 OR sender=?1)",
+        )?;
+        let rows = q.query_map([group_or_sender], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        rows.collect()
+    }
+}
+
+/// Pesan terakhir, urutannya, dan jumlah yang belum dibaca di satu percakapan.
+fn summary(db: &Connection, peer: &str) -> Db<(Option<Message>, i64, i64)> {
+    let last = db
+        .prepare_cached(&format!("SELECT {MSG_COLS}, m.n FROM {MSG_FROM} WHERE m.peer=? ORDER BY m.n DESC LIMIT 1"))?
+        .query_row([peer], |r| Ok((message(r)?, r.get(8)?)))
+        .optional()?;
+    let unread = db
+        .prepare_cached("SELECT COUNT(*) FROM messages WHERE peer=? AND mine=0 AND status='new'")?
+        .query_row([peer], |r| r.get(0))?;
+    let (last, order) = last.map_or((None, 0), |(m, n)| (Some(m), n));
+    Ok((last, order, unread))
+}
+
+fn load_group(db: &Connection, id: &str) -> Db<Option<Group>> {
+    let g = db
+        .query_row("SELECT id, name, owner, rev, state, leave_to FROM groups WHERE id=?", [id], |r| {
+            Ok(Group {
+                id: r.get(0)?, name: r.get(1)?, owner: r.get(2)?, rev: r.get(3)?, state: r.get(4)?, leave_to: r.get(5)?,
+                ..Default::default()
+            })
+        })
+        .optional()?;
+    let Some(mut g) = g else { return Ok(None) };
+    let mut q = db.prepare_cached("SELECT id, name FROM group_members WHERE gid=? ORDER BY pos")?;
+    g.members = q.query_map([id], |r| Ok(Member { id: r.get(0)?, name: r.get(1)? }))?.collect::<Db<_>>()?;
+    Ok(Some(g))
+}
+
+/// `ids` adalah kueri yang menghasilkan ID grup. `arg` dipakai jika kuerinya punya ?1.
+fn load_groups(db: &Connection, ids: &str, arg: &str) -> Db<Vec<Group>> {
+    let mut q = db.prepare(ids)?;
+    let args: &[&str] = if q.parameter_count() == 0 { &[] } else { &[arg] };
+    let ids = q.query_map(rusqlite::params_from_iter(args), |r| r.get::<_, String>(0))?.collect::<Db<Vec<_>>>()?;
+    ids.iter().filter_map(|id| load_group(db, id).transpose()).collect()
 }

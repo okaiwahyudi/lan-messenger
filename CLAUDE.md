@@ -4,9 +4,9 @@ Pemilik proyek masih baru memakai GitHub. Jawab dalam Bahasa Indonesia, ringkas.
 
 ## Keadaan sekarang
 Tahap 1 (penemuan, chat), 2 (telepon, auto answer), 3 (file), dan 4 (video call,
-berbagi layar, notifikasi, jendela kecil,
+berbagi layar, notifikasi, bar kecil,
 chat saat panggilan) selesai dan lulus uji
-beberapa jendela di satu PC. Belum pernah diuji di dua PC berbeda (firewall, VLAN).
+beberapa jendela di satu PC. Chat grup (teks) juga selesai dan lulus uji yang sama. Belum pernah diuji di dua PC berbeda (firewall, VLAN).
 
 - `ui/`: tampilan HTML/CSS/JS tanpa build. Bicara ke Rust lewat `invoke`.
 - `ui/call.js`: telepon, video call, berbagi layar lewat WebRTC, tanpa STUN; sinyal lewat `Wire::Call`.
@@ -14,10 +14,15 @@ beberapa jendela di satu PC. Belum pernah diuji di dua PC berbeda (firewall, VLA
 - `src-tauri/src/files.rs`: file lewat koneksi chat yang sama. Penerima yang meminta
   (Get + offset), jadi bisa dilanjutkan; hash BLAKE3 dicek di akhir.
 - `src-tauri/src/node.rs`: penemuan (UDP 47800), koneksi (TCP 47801), pengantaran pesan.
+- `src-tauri/src/groups.rs` + `ui/groups.js`: chat grup tanpa server. Pengirim mengantar sendiri ke
+  tiap anggota (`group_out`); daftar anggota dari pengelola ber-`rev` dan dikirim ulang sampai
+  dijawab (`group_tell`). Pesan grup ada di tabel `messages` dengan `peer` = ID grup (UUID).
 - `src-tauri/src/link.rs`: enkripsi Noise XX. ID PC = kunci publiknya.
 - `src-tauri/src/notice.rs` + `ui/notice.*`: kotak notifikasi kuning, dan pengingat yang membuka
   aplikasi jika pesan belum dibalas (bawaan 15 menit). Bunyi ada di `ui/sounds/`.
-- `src-tauri/src/call_window.rs`: jendela kecil (picture in picture) selama panggilan.
+- `src-tauri/src/call_window.rs`: bar kecil di atas program lain dan tombol pintas selama panggilan.
+- `src-tauri/src/screen.rs`: mengambil gambar layar (GDI) untuk Bagikan layar. `getDisplayMedia`
+  tidak dipakai: jendela pilihannya tidak pernah muncul di WebView2 159 dan mengunci tombol.
 - `src-tauri/src/update.rs`: tombol Update lewat GitHub Releases (tauri-plugin-updater).
 - `src-tauri/src/store.rs`: SQLite di `%APPDATA%/id.okai.lanmessenger`.
 
@@ -42,13 +47,21 @@ beberapa jendela di satu PC. Belum pernah diuji di dua PC berbeda (firewall, VLA
 - Auto answer: PC penerima memilih satu PC utama (disimpan sebagai kunci publik, bukan
   nama). Rust yang menentukan `auto`. Mikrofon penerima mati sampai menekan "Bicara";
   kamera tidak boleh pernah menyala otomatis. Jangan longgarkan aturan ini.
+- Pilihan "Langsung nyala" (bawaan) hanya untuk panggilan yang ditekan pengguna: menelepon,
+  Terima, atau Ctrl+Alt+T. Tidak berlaku untuk auto answer.
 - Tombol X hanya menyembunyikan ke tray. Keluar lewat menu ikon tray. Selama panggilan,
-  X dan minimize berarti jendela kecil.
+  X dan minimize berarti bar kecil, atau minimize biasa jika pengguna memilih "Disembunyikan".
+- Bar tidak boleh merebut fokus dari game (`set_focusable(false)`), dan selalu tampil selama
+  layar dibagikan. Tombol pintas hanya dipesan selama panggilan.
 - Kotak notifikasi dan pengingat tidak boleh merebut ketikan dari program lain. Untuk tahu
   jendela sedang dipakai, pakai `in_use`, bukan `is_focused` atau `document.hasFocus`.
 - Chat saat panggilan memakai halaman chat yang sama (kelas `call-chat`), bukan salinan.
 - `additionalBrowserArgs` di `tauri.conf.json` wajib: suara tanpa klik dan alamat IP
   asli di WebRTC (tanpa itu auto answer gagal).
+- Grup: hanya pengelola yang mengubah anggota, dan penerima hanya percaya daftar dari pengelola
+  yang dikenalnya. Jika pengelola keluar, grup diteruskan ke anggota lain. PC versi 0.3.0 ke
+  bawah tidak menampilkan grup sampai diperbarui. Grup tidak memicu pengingat belum dibalas.
+- Jangan memanggil `notify` saat memegang kunci `groups`: notifikasi menunggu utas utama.
 - File: harus disetujui penerima. Nama dari PC lain selalu lewat `safe_name`.
 
 ## Urutan pembuatan
@@ -57,7 +70,8 @@ beberapa jendela di satu PC. Belum pernah diuji di dua PC berbeda (firewall, VLA
 3. Berbagi file (selesai)
 4. Video call, berbagi layar, notifikasi (selesai)
 5. Setup dan tombol Update (selesai)
-6. Grup
+6. Chat grup, teks saja (selesai)
+7. File dan panggilan grup
 
 ## Kebiasaan
 `git pull` sebelum mulai, `git push` sebelum selesai.

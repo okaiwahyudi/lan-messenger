@@ -38,6 +38,15 @@ pub enum Wire {
     Stop { uid: String, reason: String, sender: bool },
     /// Sinyal panggilan. `data` berisi SDP untuk offer/answer.
     Call { call: String, kind: String, data: String },
+    /// Daftar anggota grup, hanya sah dari pengelolanya. Dijawab dengan GroupHave.
+    Group { id: String, name: String, owner: String, rev: i64, members: Vec<(String, String)> },
+    GroupHave { group: String, rev: i64 },
+    GroupLeave { group: String },
+    /// Meminta lawan mengirim lagi urusan grup yang masih tertunda.
+    GroupSync,
+    GroupMsg { group: String, uid: String, text: String, ts: i64 },
+    GroupGot { group: String, uid: String },
+    GroupRead { group: String, uid: String },
     Ping,
     /// Jenis pesan dari versi aplikasi yang lebih baru. Diabaikan.
     #[serde(other)]

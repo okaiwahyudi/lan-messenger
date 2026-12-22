@@ -54,9 +54,11 @@ fn state(app: &AppHandle) -> State<'_, Notices> {
 }
 
 /// Dipanggil untuk setiap pesan masuk.
-pub fn message(app: &AppHandle, peer: String, name: String, text: String) {
+pub fn message(app: &AppHandle, peer: String, name: String, text: String, remind: bool) {
     let s = state(app);
-    s.waiting.lock().unwrap().entry(peer.clone()).or_insert_with(Instant::now);
+    if remind {
+        s.waiting.lock().unwrap().entry(peer.clone()).or_insert_with(Instant::now);
+    }
     let Some(w) = app.get_webview_window("main") else { return };
     if in_use(&w) {
         return;

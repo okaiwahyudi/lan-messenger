@@ -13,6 +13,9 @@ const AUDIO = 0;
 const VIDEO = 1;
 const sender = (c, line) => c.pc.getTransceivers()[line].sender;
 
+// Pilihan di Pengaturan. Yang belum pernah diubah berarti menyala.
+const wants = (key) => localStorage[key] !== 'off';
+
 const signal = (c, kind, data = '') => invoke('signal', { peer: c.peer, call: c.id, kind, data });
 
 /* ---------- Bunyi ---------- */
@@ -94,25 +97,46 @@ async function setMic(c, on) {
 
 const CAMERA_ERRORS = { NotAllowedError: 'Izin kamera ditolak.', NotFoundError: 'Kamera tidak ditemukan.', NotReadableError: 'Kamera sedang dipakai aplikasi lain.' };
 
+/* Gambar layar dari Rust dijadikan jalur video biasa. `onEnd` dipanggil jika layarnya hilang. */
+async function readFrame(cmd, id) {
+  const data = await invoke(cmd, { id });
+  const size = new DataView(data);
+  return new VideoFrame(new Uint8Array(data, 8), {
+    format: 'I420', codedWidth: size.getUint32(0, true), codedHeight: size.getUint32(4, true), timestamp: performance.now() * 1000,
+    colorSpace: { matrix: 'smpte170m', primaries: 'bt709', transfer: 'bt709', fullRange: false },
+  });
+}
+async function screenTrack(id, onEnd) {
+  const track = new MediaStreamTrackGenerator({ kind: 'video' });
+  const out = track.writable.getWriter();
+  const next = async () => out.write(await readFrame('screen_frame', id));
+  await next();
+  (async () => {
+    while (track.readyState === 'live') await next();
+  })().catch(() => track.readyState === 'live' && onEnd());
+  return track;
+}
+
 // Hanya dipanggil dari tombol yang ditekan pengguna. Auto answer tidak pernah menyalakan kamera.
-async function setVideo(c, mode) {
+async function setVideo(c, mode, screen) {
   let track = null;
   if (mode !== 'off') {
-    let stream;
-    try {
-      stream = mode === 'screen'
-        ? await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 15 }, audio: false })
-        : await navigator.mediaDevices.getUserMedia({ video: {
+    // Kamera dicabut atau layarnya dilepas.
+    const lost = () => call === c && c.vtrack === track && switchVideo('off').catch(toast);
+    if (mode === 'screen') {
+      track = await screenTrack(screen, lost);
+      track.contentHint = 'detail';
+    } else {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: {
           width: { ideal: 1280 }, height: { ideal: 720 }, ...(localStorage.cam && { deviceId: localStorage.cam }) } });
-    } catch (e) {
-      if (mode === 'screen') throw new Error('Berbagi layar dibatalkan.');
-      throw new Error(CAMERA_ERRORS[e.name] ?? 'Kamera tidak bisa dipakai.');
+        [track] = stream.getVideoTracks();
+      } catch (e) {
+        throw new Error(CAMERA_ERRORS[e.name] ?? 'Kamera tidak bisa dipakai.');
+      }
+      track.onended = lost;
     }
-    [track] = stream.getVideoTracks();
     if (call !== c) return track.stop();
-    if (mode === 'screen') track.contentHint = 'detail';
-    // Dihentikan dari luar aplikasi, misalnya lewat bilah "Berhenti berbagi" atau kamera dicabut.
-    track.onended = () => call === c && c.vtrack === track && switchVideo('off').catch(toast);
   }
   c.vtrack?.stop();
   c.vtrack = track;
@@ -124,8 +148,9 @@ async function setVideo(c, mode) {
 /* ---------- Alur panggilan ---------- */
 function begin(c) {
   call = Object.assign(c, { mic: false, peerMic: true, video: 'off', peerVideo: 'off', seconds: 0 });
-  invoke('set_in_call', { on: true });
   renderCall();
+  setBar().then(() => invoke('set_in_call', { on: true, keys: wants('hotkeys') }))
+    .then((taken) => taken.length && toast(`${taken.join(', ')} sedang dipakai program lain`)).catch(toast);
 }
 
 async function startCall(peer, wantVideo = false) {
@@ -138,14 +163,17 @@ async function startCall(peer, wantVideo = false) {
     const streams = [new MediaStream()];
     c.pc.addTransceiver('audio', { direction: 'sendrecv', streams });
     c.pc.addTransceiver('video', { direction: 'sendrecv', streams });
-    await setMic(c, true);
-    if (wantVideo && call === c) await setVideo(c, 'camera').catch((e) => toast(`${e.message} Dilanjutkan dengan suara saja.`));
+    if (wants('micStart')) await setMic(c, true);
+    let video = wantVideo;
+    if (video && wants('camStart') && call === c) {
+      await setVideo(c, 'camera').catch((e) => { video = false; toast(`${e.message} Dilanjutkan dengan suara saja.`); });
+    }
     if (call !== c) return;
     renderCall();
     await c.pc.setLocalDescription();
     await gathered(c.pc);
     if (call !== c) return;
-    await signal(c, 'offer', JSON.stringify({ sdp: c.pc.localDescription.sdp, video: c.video }));
+    await signal(c, 'offer', JSON.stringify({ sdp: c.pc.localDescription.sdp, video: c.video, wantVideo: video }));
     c.sent = true;
     c.stopSound = repeat([[425, 0, 1]], 4000);
     c.limit = setTimeout(() => { signal(c, 'end').catch(() => {}); finish(c, 'missed', 'Tidak dijawab'); }, RING_LIMIT);
@@ -171,8 +199,8 @@ async function accept(c, withCamera = false) {
     }
     // Auto answer: mikrofon dan kamera tetap mati sampai pengguna menekannya sendiri.
     if (!c.auto) {
-      await setMic(c, true).catch(toast);
-      if (withCamera && call === c) await setVideo(c, 'camera').catch(toast);
+      if (wants('micStart')) await setMic(c, true).catch(toast);
+      if (withCamera && wants('camStart') && call === c) await setVideo(c, 'camera').catch(toast);
     }
     if (call !== c) return;
     await c.pc.setLocalDescription();
@@ -192,10 +220,10 @@ function connected(c) {
   clearTimeout(c.limit);
   c.stopSound?.();
   c.phase = 'active';
+  if (c.out && !c.mic) signal(c, 'mic', 'off').catch(() => {});
   c.clock = setInterval(() => {
     c.seconds++;
-    const el = $('#call-status');
-    if (el) el.textContent = clock(c.seconds);
+    for (const el of document.querySelectorAll('#call-status, #bar-time')) el.textContent = clock(c.seconds);
   }, 1000);
   renderCall();
 }
@@ -213,8 +241,9 @@ function finish(c, result, message, tell = false) {
   if (c.player) c.player.srcObject = null;
   if (tell) signal(c, 'end').catch(() => {});
   $('#call').hidden = true;
+  if ($('#screens')) closeDialog();
   document.body.classList.remove('call-chat');
-  invoke('set_in_call', { on: false });
+  invoke('set_in_call', { on: false, keys: false }).catch(toast);
   if (message) toast(message);
   invoke('log_call', { peer: c.peer, out: c.out, result, secs: c.seconds, video: !!c.wantVideo })
     .then(() => state.page === 'calls' && render()).catch(toast);
@@ -234,7 +263,7 @@ function hangup() {
 async function onSignal({ from, call: id, kind, data, auto }) {
   if (kind === 'offer') {
     const offer = JSON.parse(data);
-    const wantVideo = offer.video === 'camera';
+    const wantVideo = offer.wantVideo ?? offer.video === 'camera';
     if (call) {
       invoke('signal', { peer: from, call: id, kind: 'busy', data: '' }).catch(() => {});
       invoke('log_call', { peer: from, out: false, result: 'missed', secs: 0, video: wantVideo }).catch(toast);
@@ -317,19 +346,49 @@ function renderCall() {
       + toggle('camera', 'video', c.video === 'camera' ? 'Kamera aktif' : 'Kamera mati', c.video === 'camera')
       + toggle('screen', 'screen', c.video === 'screen' ? 'Berhenti berbagi' : 'Bagikan layar', c.video === 'screen')
       + toggle('callChat', 'chat', 'Chat', chatting, true, chatting ? 0 : p.unread)
-      + toggle('mini', 'pip', mini ? 'Perbesar' : 'Jendela kecil', mini, true)
+      + toggle('mini', 'pip', 'Bar kecil', false, true)
       + round('hangup', 'phone', 'Akhiri', 'end');
   $('#call').hidden = false;
+  renderBar(c, p, status);
 }
 
-/* ---------- Jendela kecil dan chat selama panggilan ---------- */
+/* ---------- Bar kecil dan chat selama panggilan ---------- */
 let mini = false;
+let barShown = '';
+let barReady = Promise.resolve();
+// Lebar bar dan pilihan tampilan dikirim ke Rust hanya saat berubah.
+function setBar() {
+  const c = call;
+  const buttons = c.phase === 'incoming' && !c.auto ? 2 : c.wantVideo || c.video !== 'off' ? 4 : 3;
+  // Selama layar dibagikan, bar selalu tampil supaya tidak ada yang lupa.
+  const look = { width: 160 + buttons * 34, hide: localStorage.callView === 'hide' && c.video !== 'screen' };
+  const now = JSON.stringify(look);
+  if (barShown !== now) {
+    barShown = now;
+    barReady = invoke('set_bar', look);
+  }
+  return barReady;
+}
+function renderBar(c, p, status) {
+  const button = (act, ic, label, cls = '') => `<button class="${cls}" data-act="${act}" title="${label}" aria-label="${label}">${icon(ic)}</button>`;
+  const ringing = c.phase === 'incoming' && !c.auto;
+  const sharing = c.video === 'screen';
+  const video = sharing ? button('screen', 'screen', 'Berhenti berbagi layar', 'share')
+    : c.wantVideo || c.video !== 'off' ? button('camera', 'video', c.video === 'camera' ? 'Matikan kamera' : 'Nyalakan kamera', c.video === 'camera' ? 'on' : '') : '';
+  $('#bar').classList.toggle('ringing', ringing);
+  $('#bar').innerHTML = `<i></i><strong>${esc(p.name)}</strong><span id="bar-time">${ringing ? (c.wantVideo ? 'Video call' : 'Telepon') : c.phase === 'active' ? status : '...'}</span>${ringing
+    ? button('answer', 'phone', 'Terima', 'yes') + button('hangup', 'phone', 'Tolak', 'no')
+    : button('mic', 'mic', c.mic ? 'Matikan mikrofon' : 'Nyalakan mikrofon', c.mic ? 'on' : '') + video
+      + button('mini', 'pip', 'Buka jendela besar') + button('hangup', 'phone', 'Akhiri', 'no')}`;
+  setBar().catch(toast);
+}
 function onMini(on) {
   mini = on;
+  if (on && $('#screens')) closeDialog();
   document.body.classList.toggle('mini', on);
   renderCall();
 }
-// Tanpa bingkai, jendela kecil digeser dengan menyeret bagian mana pun selain tombol.
+// Tanpa bingkai, bar kecil digeser dengan menyeret bagian mana pun selain tombol.
 document.addEventListener('mousedown', (e) => {
   if (mini && e.button === 0 && !e.target.closest('button')) window.__TAURI__.window.getCurrentWindow().startDragging();
 });
@@ -361,11 +420,37 @@ async function change(work) {
     renderCall();
   }
 }
+const micTone = (on) => beep(on ? [[660, 0, 0.09], [990, 0.09, 0.12]] : [[660, 0, 0.09], [440, 0.09, 0.12]]);
 const toggleMic = () => change(async (c) => {
+  if (c.phase !== 'active') return;
   await setMic(c, !c.mic);
+  micTone(c.mic);
   if (call === c) await signal(c, 'mic', c.mic ? 'on' : 'off');
 });
-const switchVideo = (mode) => change(async (c) => {
-  await setVideo(c, c.video === mode ? 'off' : mode);
+const switchVideo = (mode, screen) => change(async (c) => {
+  if (c.phase !== 'active') return;
+  await setVideo(c, c.video === mode ? 'off' : mode, screen);
   if (call === c) await signal(c, 'video', c.video);
 });
+
+/* ---------- Pilih layar ---------- */
+async function chooseScreen() {
+  if (call?.video === 'screen') return switchVideo('off');
+  const list = await invoke('screens');
+  if (call?.phase !== 'active') return;
+  openDialog(`<h2>Bagikan layar</h2><small>Lawan bicara melihat semua yang tampil di layar yang dipilih.</small>
+    <div class="screens" id="screens">${list.map((s) => `<button data-act="shareScreen" data-id="${esc(s.id)}"><canvas></canvas>${esc(s.name)}</button>`).join('')}</div>
+    <div class="ends"><button class="btn quiet" data-act="closeDialog">Batal</button></div>`);
+  const pictures = [...document.querySelectorAll('#screens canvas')];
+  await Promise.all(list.map(async (s, i) => {
+    const frame = await readFrame('screen_thumb', s.id);
+    Object.assign(pictures[i], { width: frame.codedWidth, height: frame.codedHeight });
+    pictures[i].getContext('2d').drawImage(frame, 0, 0);
+    frame.close();
+  }));
+}
+function shareScreen(id) {
+  closeDialog();
+  return switchVideo('screen', id);
+}
+const answer = () => call?.phase === 'incoming' && accept(call, call.wantVideo);

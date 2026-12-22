@@ -5,8 +5,9 @@
 
 use crate::{
     files::Transfers,
+    groups::is_group,
     link::{self, handshake, Out, Res, Wire},
-    store::{Call, Contact, FileRec, Message, Store},
+    store::{Call, Contact, FileRec, Group, Member, Message, Store},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -39,7 +40,8 @@ const REDIAL: Duration = Duration::from_secs(5);
 pub enum Event {
     /// Ada data yang berubah. Tampilan perlu mengambil ulang.
     Changed,
-    NewMessage { peer: String, name: String, text: String },
+    /// `peer` boleh orang atau grup. `remind`: diingatkan jika terlalu lama belum dibalas.
+    NewMessage { peer: String, name: String, text: String, remind: bool },
     Call(CallSignal),
     Progress { peer: String, uid: String, me: bool, done: u64 },
 }
@@ -72,6 +74,12 @@ pub(crate) struct Link {
     pub(crate) bulk: mpsc::Sender<Out>,
 }
 
+impl Link {
+    pub(crate) fn reply(&self, m: Wire) {
+        let _ = self.tx.send(m);
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct Beacon {
     app: String,
@@ -98,6 +106,7 @@ pub struct Me {
 pub struct Snapshot {
     pub me: Me,
     pub people: Vec<Contact>,
+    pub groups: Vec<Group>,
 }
 
 pub struct Node {
@@ -107,6 +116,8 @@ pub struct Node {
     pub(crate) store: Store,
     pub(crate) transfers: Transfers,
     pub(crate) downloads: PathBuf,
+    /// Hanya satu perubahan grup pada satu waktu.
+    pub(crate) groups: Mutex<()>,
     conns: Mutex<HashMap<String, Vec<Conn>>>,
     dialed: Mutex<HashMap<SocketAddr, Instant>>,
     heard: Mutex<HashMap<String, Instant>>,
@@ -122,7 +133,7 @@ fn env(key: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| "PC".into())
 }
 
-fn clean(s: &str) -> String {
+pub(crate) fn clean(s: &str) -> String {
     let s: String = s.chars().filter(|c| !c.is_control()).take(MAX_NAME).collect();
     s.trim().to_string()
 }
@@ -167,6 +178,7 @@ impl Node {
             store,
             transfers: Default::default(),
             downloads,
+            groups: Default::default(),
             conns: Default::default(),
             dialed: Default::default(),
             heard: Default::default(),
@@ -403,6 +415,19 @@ impl Node {
             Wire::Stop { uid, reason, sender } => self.on_stop(from, &uid, &reason, sender),
             Wire::Ack { uid } => self.store.delivered(from, &uid)?,
             Wire::Read { uid } => self.store.read_by_peer(from, &uid)?,
+            Wire::Group { id, name, owner, rev, members } => {
+                let members = members.into_iter().map(|(id, name)| Member { id, name: clean(&name) }).collect();
+                self.on_group(from, Group { id, name: clean(&name), owner, rev, members, ..Default::default() }, link)?
+            }
+            Wire::GroupHave { group, rev } => self.store.group_told(&group, from, rev)?,
+            Wire::GroupLeave { group } => self.on_group_leave(from, &group)?,
+            Wire::GroupSync => {
+                self.flush_groups(from);
+                return Ok(());
+            }
+            Wire::GroupMsg { group, uid, text, ts } => self.on_group_msg(from, group, uid, text, ts, link)?,
+            Wire::GroupGot { group, uid } => self.store.group_got(&group, &uid, from)?,
+            Wire::GroupRead { group, uid } => self.store.group_read(&group, &uid, from)?,
         }
         (self.notify)(Event::Changed);
         Ok(())
@@ -433,6 +458,7 @@ impl Node {
         }
         self.send_receipts(id);
         self.resume_files(id);
+        self.flush_groups(id);
     }
 
     fn send_receipts(&self, id: &str) {
@@ -465,7 +491,7 @@ impl Node {
 
     fn new_message(&self, from: &str, text: String) {
         let name = self.store.contact_name(from).ok().flatten().unwrap_or_default();
-        (self.notify)(Event::NewMessage { peer: from.into(), name, text });
+        (self.notify)(Event::NewMessage { peer: from.into(), name, text, remind: true });
     }
 
     pub fn notify_mode(&self) -> String {
@@ -540,17 +566,28 @@ impl Node {
         for p in &mut people {
             p.online = self.online(&p.id);
         }
-        Ok(Snapshot { me: Me { id: self.id.clone(), name: self.name(), pc: env("COMPUTERNAME"), ip: local_ip(), main_pc: self.main_pc(), folder: self.folder().to_string_lossy().into(), notify: self.notify_mode(), remind: self.remind() }, people })
+        let groups = self.store.groups().map_err(|e| e.to_string())?;
+        Ok(Snapshot { me: Me { id: self.id.clone(), name: self.name(), pc: env("COMPUTERNAME"), ip: local_ip(), main_pc: self.main_pc(), folder: self.folder().to_string_lossy().into(), notify: self.notify_mode(), remind: self.remind() }, people, groups })
     }
 
     pub fn messages(&self, peer: &str) -> Result<Vec<Message>, String> {
-        self.store.messages(peer).map_err(|e| e.to_string())
+        let mut list = self.store.messages(peer).map_err(|e| e.to_string())?;
+        if is_group(peer) {
+            let mut tallies = self.store.tallies(peer).map_err(|e| e.to_string())?;
+            for m in list.iter_mut().filter(|m| m.me && m.status != "note") {
+                m.tally = Some(tallies.remove(&m.uid).unwrap_or_default());
+            }
+        }
+        Ok(list)
     }
 
     pub fn send(&self, peer: &str, text: &str) -> Result<(), String> {
         let text = text.trim();
         if text.is_empty() || text.chars().count() > MAX_TEXT {
             return Err(format!("Pesan harus 1 sampai {MAX_TEXT} karakter."));
+        }
+        if is_group(peer) {
+            return self.send_group(peer, text);
         }
         if !self.store.has_contact(peer).map_err(|e| e.to_string())? {
             return Err("Kontak tidak ditemukan.".into());
@@ -564,7 +601,11 @@ impl Node {
 
     pub fn mark_read(&self, peer: &str) -> Result<(), String> {
         if self.store.mark_seen(peer).map_err(|e| e.to_string())? {
-            self.send_receipts(peer);
+            if is_group(peer) {
+                self.group_receipts(peer);
+            } else {
+                self.send_receipts(peer);
+            }
             (self.notify)(Event::Changed);
         }
         Ok(())
@@ -572,12 +613,12 @@ impl Node {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    struct Dir(std::path::PathBuf);
+    pub(crate) struct Dir(pub std::path::PathBuf);
     impl Dir {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             Dir(std::env::temp_dir().join(format!("lanmsg-{}", uuid::Uuid::new_v4())))
         }
     }
@@ -587,13 +628,13 @@ mod tests {
         }
     }
 
-    async fn node(d: &Dir) -> Arc<Node> {
+    pub(crate) async fn node(d: &Dir) -> Arc<Node> {
         Node::start(&d.0, Ipv4Addr::LOCALHOST, false, d.0.join("terima"), |_| {}).await.unwrap()
     }
-    fn addr(n: &Node) -> SocketAddr {
+    pub(crate) fn addr(n: &Node) -> SocketAddr {
         (Ipv4Addr::LOCALHOST, n.port).into()
     }
-    async fn until(what: &str, f: impl Fn() -> bool) {
+    pub(crate) async fn until(what: &str, f: impl Fn() -> bool) {
         for _ in 0..200 {
             if f() {
                 return;

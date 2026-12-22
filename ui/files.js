@@ -81,5 +81,6 @@ const FILE_ACTIONS = {
 function onDrop(paths) {
   if (!paths?.length) return;
   if (state.page !== 'chat' || !state.chat) return toast('Buka percakapan dulu, lalu seret filenya ke sana.');
+  if (group(state.chat)) return toast('Kirim file ke grup belum bisa. Kirim lewat chat orangnya.');
   invoke('send_files', { peer: state.chat, paths }).catch(toast);
 }

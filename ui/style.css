@@ -135,8 +135,6 @@ progress::-webkit-progress-value { background: var(--blue); border-radius: 3px; 
 .call-body { flex: 1; display: grid; place-content: center; justify-items: center; gap: 8px; }
 .call-body h2 { margin-top: 12px; font-size: 26px; }
 .call-body p { color: #b4c3d8; font-size: 16px; font-variant-numeric: tabular-nums; }
-.self { position: absolute; top: 20px; right: 20px; display: grid; place-content: center; justify-items: center; gap: 8px; width: 190px; aspect-ratio: 16/10; border-radius: 10px; background: #223b5e; }
-.self small { color: #d5dfec; }
 .controls { display: flex; justify-content: center; gap: 12px; padding: 20px 12px 32px; }
 .ctl { display: grid; justify-items: center; align-content: start; gap: 8px; width: 104px; padding: 0; font-size: 12px; }
 .ctl span { display: grid; place-items: center; width: 54px; height: 54px; border-radius: 50%; background: #2a4568; }
@@ -159,3 +157,38 @@ progress::-webkit-progress-value { background: var(--blue); border-radius: 3px; 
   .row time { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+.day { align-self: center; color: var(--soft); font-size: 12px; }
+.net > i:not(.on) { background: #8a97a8; }
+.hint { display: block; }
+.msg p { white-space: pre-wrap; }
+.call-note { min-height: 22px; font-size: 14px !important; }
+.ctl:disabled { opacity: .5; }
+.set label .hint { max-width: 460px; }
+.set select { max-width: 320px; }
+
+/* File */
+.file-msg { width: 380px; }
+.file-card { align-items: flex-start; }
+.file-body { flex: 1; min-width: 0; }
+.file-body strong { overflow-wrap: anywhere; }
+.file-buttons { display: flex; gap: 8px; margin-top: 8px; }
+.file-buttons .btn { padding: 5px 12px; }
+.mine .file-icon, .mine .btn.quiet { background: var(--bg); }
+.msg:not(.mine) .btn.quiet, .msg:not(.mine) .file-icon { background: var(--bg); }
+.file-row { align-items: flex-start; }
+.file-row time { text-align: right; }
+.file-body > strong, .file-body > small { display: block; }
+
+/* Video call */
+#remote-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+#self-video { position: absolute; top: 20px; right: 20px; width: 200px; aspect-ratio: 16/10; object-fit: cover; border-radius: 10px; background: #223b5e; }
+#self-video.mirror { transform: scaleX(-1); }
+.call .controls { position: relative; flex-wrap: wrap; }
+.call.showing .call-body { position: relative; flex: none; align-self: flex-start; margin: 16px; padding: 10px 14px; justify-items: start; gap: 2px; border-radius: 10px; background: rgb(15 29 49 / .75); }
+.call.showing .call-body h2 { margin: 0; font-size: 16px; }
+.call.showing .call-body p { font-size: 13px; }
+.call.showing .call-note:empty { display: none; }
+.call.showing .controls { margin-top: auto; background: linear-gradient(transparent, rgb(0 0 0 / .7)); }
+.call:not([hidden]) ~ .toast { top: 24px; bottom: auto; }
+.rail-menu .update, .rail-menu .update:hover { background: #ffc64a; color: #2b1d00; }

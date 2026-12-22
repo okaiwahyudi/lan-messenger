@@ -12,10 +12,15 @@
     <button class="me" data-act="page" data-id="settings" aria-label="Profil saya" id="me"></button>
   </nav>
   <div class="page" id="page"></div>
-  <div class="call" id="call" role="dialog" aria-label="Panggilan" hidden></div>
+  <div class="call" id="call" role="dialog" aria-label="Panggilan" hidden>
+    <video id="remote-video" autoplay playsinline muted hidden></video>
+    <div class="call-body" id="call-body"></div>
+    <video id="self-video" autoplay playsinline muted hidden></video>
+    <div class="controls" id="controls"></div>
+  </div>
   <div class="toast" id="toast" role="status"></div>
-  <input type="file" id="picker" multiple hidden>
-  <script src="data.js"></script>
+  <script src="call.js"></script>
+  <script src="files.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

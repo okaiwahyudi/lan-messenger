@@ -8,3 +8,7 @@ dist/
 *.pem
 .env
 *.log
+gen/
+
+# Hasil rilis
+rilis/

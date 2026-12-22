@@ -12,7 +12,18 @@ di jaringan lokal yang sama, tanpa internet.
 - Riwayat, pengaturan, dan koneksi terenkripsi
 
 ## Status
-Baru tampilan menu dengan data contoh. Fitur jaringan belum dibuat.
+Sudah bisa: menemukan PC lain secara otomatis dan chat terenkripsi, termasuk
+pesan tertunda untuk PC yang sedang offline, telepon, auto answer khusus dari
+PC utama, berbagi file yang bisa dilanjutkan jika terputus, video call, berbagi
+layar, notifikasi Windows, serta Setup dengan tombol Update. Belum ada: grup.
 
-## Melihat tampilan
-Klik dua kali `ui/index.html`.
+Internet hanya dipakai untuk memeriksa dan mengunduh update dari GitHub.
+
+## Membangun
+Butuh Rust dan Visual Studio Build Tools (C++).
+
+    cd src-tauri
+    cargo build --release
+
+Untuk membuat Setup, lihat `rilis.ps1`. Setelah memasang di tiap PC,
+izinkan di Windows Firewall untuk jaringan Private (UDP 47800, TCP 47801).

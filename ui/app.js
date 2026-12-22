@@ -1,3 +1,6 @@
+const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
+
 const $ = (s) => document.querySelector(s);
 // Semua teks dari pengguna/jaringan wajib lewat esc() sebelum masuk HTML.
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -8,14 +11,15 @@ const PATHS = {
   file: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h4"/>',
   people: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 5a3.5 3.5 0 0 1 0 6.5M18 14.5a6.5 6.5 0 0 1 3.5 5.5"/>',
   gear: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
-  video: '<rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 11 6-4v10l-6-4"/>',
   clip: '<path d="m20 11-8.5 8.5a5 5 0 0 1-7-7L13 4a3.3 3.3 0 0 1 4.7 4.7l-8.4 8.4a1.7 1.7 0 0 1-2.4-2.4L14.500 7"/>',
   send: '<path d="M4 12 20 4l-5 16-3.500-6.500z"/>',
-  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+  update: '<path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/>',
+  video: '<rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 11 6-4v10l-6-4"/>',
   screen: '<rect x="3" y="4" width="18" height="12" rx="1"/><path d="M8 20h8M12 16v4"/>',
-  back: '<path d="m15 5-7 7 7 7"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
   in: '<path d="M18 6 7 17M7 8v9h9"/>',
   out: '<path d="M6 18 17 7M8 7h9v9"/>',
+  back: '<path d="m15 5-7 7 7 7"/>',
 };
 const icon = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${PATHS[n]}</svg>`;
 
@@ -23,274 +27,356 @@ const MENU = [
   ['chat', 'Chat', 'chat'], ['calls', 'Panggilan', 'phone'], ['files', 'File', 'file'],
   ['people', 'Kontak', 'people'], ['settings', 'Pengaturan', 'gear'],
 ];
-const state = { page: 'chat', chat: null, filter: 'all', call: null, theme: 'system' };
+const state = { page: 'chat', chat: null, me: null, people: [], messages: [] };
 
-const person = (id) => DATA.people.find((p) => p.id === id);
-const now = () => new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-const initials = (n) => n.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
-const avatar = (p, big = '') =>
-  `<span class="avatar tone${p.tone || 0} ${big}">${esc(initials(p.name))}${'online' in p && !big ? `<i class="${p.online ? 'on' : ''}"></i>` : ''}</span>`;
+const person = (id) => state.people.find((p) => p.id === id);
+const code = (id) => id.slice(0, 16).toUpperCase().match(/.{4}/g).join('-');
+const initials = (n) => n.split(/[\s._-]+/).filter(Boolean).map((w) => [...w][0]).slice(0, 2).join('').toUpperCase();
+const avatar = (p) =>
+  `<span class="avatar tone${parseInt(p.id.slice(0, 4), 16) % 6}">${esc(initials(p.name))}${'online' in p ? `<i class="${p.online ? 'on' : ''}"></i>` : ''}</span>`;
 const iconBtn = (act, id, ic, label, off = false) =>
-  `<button class="icon-btn" data-act="${act}" data-id="${esc(id)}" aria-label="${label}" title="${label}" ${off ? 'disabled' : ''}>${icon(ic)}</button>`;
-const callBtns = (p) => iconBtn('audio', p.id, 'phone', 'Telepon', !p.online) + iconBtn('video', p.id, 'video', 'Video call', !p.online);
+  `<button class="icon-btn" type="button" data-act="${act}" data-id="${esc(id)}" aria-label="${label}" title="${label}" ${off ? 'disabled' : ''}>${icon(ic)}</button>`;
+const callBtn = (p) => iconBtn('call', p.id, 'phone', 'Telepon', !p.online) + iconBtn('videoCall', p.id, 'video', 'Video call', !p.online);
+
+const hour = (ts) => new Date(ts).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
+function day(ts) {
+  if (sameDay(ts, Date.now())) return 'Hari ini';
+  if (sameDay(ts, Date.now() - 864e5)) return 'Kemarin';
+  return new Date(ts).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+const when = (ts) => (sameDay(ts, Date.now()) ? hour(ts) : day(ts));
 
 let toastTimer;
 function toast(text) {
-  $('#toast').textContent = text;
+  $('#toast').textContent = text?.message ?? text;
   $('#toast').classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => $('#toast').classList.remove('show'), 2600);
+  toastTimer = setTimeout(() => $('#toast').classList.remove('show'), 4000);
+}
+
+// Versi baru yang ditemukan, dan teks kemajuan selama diunduh.
+let newVersion = null;
+let updating = '';
+function showUpdating(text) {
+  updating = text;
+  document.querySelectorAll('[data-update]').forEach((el) => { el.textContent = text || 'Update'; });
+}
+const updateHtml = () => (newVersion
+  ? `<button class="btn" data-act="update"><span data-update>${updating || 'Update'}</span> ke ${esc(newVersion)}</button>`
+  : '<button class="btn quiet" data-act="checkUpdate">Periksa update</button>');
+async function findUpdate() {
+  newVersion = await invoke('check_update');
+  update();
 }
 
 function renderMenu() {
-  const unread = Object.values(DATA.chats).reduce((n, c) => n + c.unread, 0);
+  const unread = state.people.reduce((n, p) => n + p.unread, 0);
   $('#menu').innerHTML = MENU.map(([id, label, ic]) =>
     `<button data-act="page" data-id="${id}" ${state.page === id ? 'aria-current="page"' : ''}>
-      ${icon(ic)}<span>${label}</span>${id === 'chat' && unread ? `<b class="badge">${unread}</b>` : ''}</button>`).join('');
-  $('#me').innerHTML = avatar({ name: DATA.me.name });
+      ${icon(ic)}<span>${label}</span>${id === 'chat' && unread ? `<b class="badge">${unread}</b>` : ''}</button>`).join('')
+    + (newVersion ? `<button class="update" data-act="update" title="Pasang versi ${esc(newVersion)}">${icon('update')}<span data-update>${updating || 'Update'}</span></button>` : '');
+  $('#me').innerHTML = avatar({ id: state.me.id, name: state.me.name });
 }
 
 /* ---------- Chat ---------- */
-const preview = (m) => (m.me ? 'Anda: ' : '') + (m.file ? m.file.name : m.text);
-
-function chatListHtml(q = '') {
-  const items = DATA.people.filter((p) => DATA.chats[p.id] && p.name.toLowerCase().includes(q.toLowerCase()));
-  const lastTime = (p) => DATA.chats[p.id].messages.at(-1)?.time || '';
-  items.sort((a, b) => lastTime(b).localeCompare(lastTime(a)));
+function chatListHtml() {
+  const q = ($('#search')?.value || '').toLowerCase();
+  const chats = state.people.filter((p) => p.last || p.id === state.chat);
+  if (!chats.length) return '<p class="none">Belum ada percakapan. Pilih orang di menu Kontak.</p>';
+  const items = chats.filter((p) => p.name.toLowerCase().includes(q)).sort((a, b) => b.order - a.order);
   if (!items.length) return '<p class="none">Tidak ada percakapan dengan nama itu.</p>';
-  return items.map((p) => {
-    const c = DATA.chats[p.id];
-    const last = c.messages.at(-1);
-    return `<button class="chat-item" data-act="open" data-id="${p.id}" ${state.chat === p.id ? 'aria-current="true"' : ''}>
+  return items.map((p) => `<button class="chat-item" data-act="open" data-id="${p.id}" ${state.chat === p.id ? 'aria-current="true"' : ''}>
       ${avatar(p)}
-      <span class="chat-text"><strong>${esc(p.name)}</strong><small>${last ? esc(preview(last)) : 'Belum ada pesan'}</small></span>
-      <span class="chat-side"><time>${last ? last.time : ''}</time>${c.unread ? `<b class="badge">${c.unread}</b>` : ''}</span>
-    </button>`;
+      <span class="chat-text"><strong>${esc(p.name)}</strong><small>${p.last ? (p.last.me ? 'Anda: ' : '') + esc(p.last.text) : 'Belum ada pesan'}</small></span>
+      <span class="chat-side"><time>${p.last ? when(p.last.ts) : ''}</time>${p.unread ? `<b class="badge">${p.unread}</b>` : ''}</span>
+    </button>`).join('');
+}
+
+function messagesHtml(p) {
+  if (!state.messages.length) return '<p class="none">Belum ada pesan. Kirim pesan pertama.</p>';
+  const status = { sent: '✓ Terkirim', read: '✓✓ Dibaca', wait: p.online ? 'Mengirim' : 'Menunggu online' };
+  let prev = 0;
+  return state.messages.map((m) => {
+    const label = sameDay(m.ts, prev) ? '' : `<p class="day">${day(m.ts)}</p>`;
+    prev = m.ts;
+    if (m.file) {
+      return `${label}<div class="msg file-msg ${m.me ? 'mine' : ''}"><div class="file-card">${fileHtml({ peer: p.id, uid: m.uid, me: m.me, name: m.text, ...m.file })}</div>
+        <small class="meta">${hour(m.ts)}</small></div>`;
+    }
+    return `${label}<div class="msg ${m.me ? 'mine' : ''}"><p>${esc(m.text)}</p>
+      <small class="meta">${hour(m.ts)}${m.me ? ` · ${status[m.status]}` : ''}</small></div>`;
   }).join('');
 }
 
-const STATUS = { sent: '✓ Terkirim', read: '✓✓ Dibaca', wait: 'Menunggu online' };
-function messageHtml(m) {
-  const body = m.file
-    ? `<span class="file-card">${icon('file')}<span><strong>${esc(m.file.name)}</strong><small>${esc(m.file.size)}</small></span></span>`
-    : `<p>${esc(m.text)}</p>`;
-  return `<div class="msg ${m.me ? 'mine' : ''}">${body}<small class="meta">${m.time}${m.me ? ` · ${STATUS[m.status]}` : ''}</small></div>`;
-}
-
-function roomHtml() {
+// Dipanggil setiap ada perubahan. Kolom ketik tidak disentuh supaya tulisan tidak hilang.
+function updateChat(toBottom) {
+  $('#chat-list').innerHTML = chatListHtml();
+  const online = state.people.filter((p) => p.online).length;
+  $('#net').innerHTML = `<i class="${online ? 'on' : ''}"></i><span>${online} orang online<small>IP Anda ${esc(state.me.ip)}</small></span>`;
   const p = state.chat && person(state.chat);
-  if (!p) return `<div class="empty"><h2>Pilih percakapan</h2><p>Atau mulai chat baru dari daftar kontak.</p>
-    <button class="btn" data-act="page" data-id="people">Buka kontak</button></div>`;
-  return `<header class="room-head">
-      <span class="back">${iconBtn('close', '', 'back', 'Kembali')}</span>${avatar(p)}
-      <div class="grow"><h2>${esc(p.name)}</h2><small>${p.online ? `Online di ${esc(p.pc)}` : esc(p.seen)}</small></div>
-      ${callBtns(p)}
-    </header>
-    <div class="messages" id="messages">${DATA.chats[p.id].messages.map(messageHtml).join('') || '<p class="none">Belum ada pesan. Kirim pesan pertama.</p>'}</div>
-    ${p.online ? '' : `<p class="notice">${esc(p.name)} sedang offline. Pesan terkirim saat Anda berdua online.</p>`}
-    <form class="composer" id="composer">
-      ${iconBtn('attach', p.id, 'clip', 'Kirim file')}
-      <input id="text" autocomplete="off" placeholder="Tulis pesan" aria-label="Tulis pesan">
-      <button class="icon-btn primary" aria-label="Kirim" title="Kirim">${icon('send')}</button>
-    </form>`;
+  if (!p) return;
+  $('#room-head').innerHTML = `<span class="back">${iconBtn('close', '', 'back', 'Kembali')}</span>${avatar(p)}
+    <div class="grow"><h2>${esc(p.name)}</h2><small>${p.online ? `Online di ${esc(p.pc)}` : `Terakhir online ${when(p.last_seen)}`}</small></div>${callBtn(p)}`;
+  $('#notice').hidden = p.online;
+  $('#notice').textContent = `${p.name} sedang offline. Pesan terkirim saat Anda berdua online.`;
+  const m = $('#messages');
+  const atEnd = m.scrollHeight - m.scrollTop - m.clientHeight < 80;
+  m.innerHTML = messagesHtml(p);
+  if (toBottom || atEnd) m.scrollTop = m.scrollHeight;
 }
 
 function chatPage() {
-  const online = DATA.people.filter((p) => p.online).length;
+  const room = state.chat
+    ? `<header class="room-head" id="room-head"></header>
+      <div class="messages" id="messages"></div>
+      <p class="notice" id="notice" hidden></p>
+      <form class="composer" id="composer">
+        ${iconBtn('attach', state.chat, 'clip', 'Kirim file')}
+        <input id="text" autocomplete="off" maxlength="4000" placeholder="Tulis pesan" aria-label="Tulis pesan">
+        <button class="icon-btn primary" aria-label="Kirim" title="Kirim">${icon('send')}</button>
+      </form>`
+    : `<div class="empty"><h2>Pilih percakapan</h2><p>Atau mulai chat baru dari daftar kontak.</p>
+      <button class="btn" data-act="page" data-id="people">Buka kontak</button></div>`;
   return `<div class="chat ${state.chat ? 'has-room' : ''}">
-    <aside class="list">
-      <h1>Chat</h1>
+    <aside class="list"><h1>Chat</h1>
       <input type="search" id="search" placeholder="Cari nama" aria-label="Cari nama">
-      <div class="scroll" id="chat-list">${chatListHtml()}</div>
-      <footer class="net"><i></i><span>${online} orang online<small>IP Anda ${DATA.me.ip}</small></span></footer>
-    </aside>
-    <section class="room">${roomHtml()}</section>
-  </div>`;
-}
-
-function send(msg) {
-  const p = person(state.chat);
-  DATA.chats[p.id].messages.push({ me: true, time: now(), status: p.online ? 'sent' : 'wait', ...msg });
+      <div class="scroll" id="chat-list"></div>
+      <footer class="net" id="net"></footer></aside>
+    <section class="room">${room}</section></div>`;
 }
 
 /* ---------- Halaman lain ---------- */
-function callsPage() {
-  const rows = DATA.calls.map((c) => {
-    const p = person(c.who);
-    return `<li class="row">${avatar(p)}
-      <div class="grow"><strong class="${c.dir === 'missed' ? 'bad' : ''}">${esc(p.name)}</strong>
-        <small class="with-icon">${icon(c.dir === 'out' ? 'out' : 'in')}${c.type === 'video' ? 'Video call' : 'Telepon'} · ${esc(c.note)}</small></div>
-      <time>${esc(c.when)}</time>${callBtns(p)}</li>`;
-  }).join('');
-  return `<div class="single"><header class="head"><h1>Panggilan</h1>
-    <button class="btn quiet" data-act="incoming">Coba panggilan masuk</button></header><ul>${rows}</ul></div>`;
+const callsPage = () => '<div class="single"><header class="head"><h1>Panggilan</h1></header><div id="calls"></div></div>';
+
+async function loadCalls() {
+  const list = await invoke('calls');
+  if (state.page !== 'calls') return;
+  const text = (c) => c.result === 'done' ? clock(c.secs)
+    : { missed: c.out ? 'Tidak dijawab' : 'Tak terjawab', rejected: 'Ditolak', busy: 'Sedang sibuk', cancelled: 'Dibatalkan' }[c.result];
+  $('#calls').innerHTML = list.length ? `<ul>${list.map((c) => {
+    const p = person(c.peer) ?? { id: c.peer, name: 'Tidak dikenal', online: false };
+    return `<li class="row">${avatar(p)}<div class="grow"><strong class="${c.result === 'missed' && !c.out ? 'bad' : ''}">${esc(p.name)}</strong>
+      <small class="with-icon">${icon(c.out ? 'out' : 'in')}${c.video ? 'Video call' : 'Telepon'} ${c.out ? 'keluar' : 'masuk'} · ${text(c)}</small></div>
+      <time>${day(c.ts)}, ${hour(c.ts)}</time>${callBtn(p)}</li>`;
+  }).join('')}</ul>` : '<p class="none">Belum ada panggilan. Telepon seseorang dari menu Kontak.</p>';
 }
 
-function filesPage() {
-  const files = DATA.files.filter((f) => state.filter === 'all' || f.dir === state.filter);
-  const rows = files.map((f) => `<li class="row"><span class="file-icon">${icon('file')}</span>
-    <div class="grow"><strong>${esc(f.name)}</strong>
-      <small>${esc(f.size)} · ${f.dir === 'in' ? 'dari' : 'ke'} ${esc(person(f.who).name)}</small>
-      ${f.progress ? `<progress max="100" value="${f.progress}" aria-label="Kemajuan"></progress>` : ''}</div>
-    <time>${f.progress ? `${f.progress}%` : esc(f.when)}</time>
-    ${f.progress ? `<button class="btn quiet" data-act="cancel" data-id="${DATA.files.indexOf(f)}">Batalkan</button>`
-      : '<button class="btn quiet" data-act="soon">Buka</button>'}</li>`).join('');
-  const tab = (id, t) => `<button data-act="filter" data-id="${id}" aria-pressed="${state.filter === id}">${t}</button>`;
-  return `<div class="single"><header class="head"><h1>File</h1>
-    <div class="seg">${tab('all', 'Semua')}${tab('in', 'Diterima')}${tab('out', 'Dikirim')}</div></header>
-    <ul>${rows || '<p class="none">Belum ada file di sini.</p>'}</ul></div>`;
+// Nama perangkat baru terlihat setelah izin mikrofon pernah diberikan.
+async function loadDevices() {
+  const list = await navigator.mediaDevices.enumerateDevices();
+  for (const [id, kind] of [['mic', 'audioinput'], ['speaker', 'audiooutput'], ['cam', 'videoinput']]) {
+    const el = $(`#${id}`);
+    if (!el) return;
+    const found = list.filter((d) => d.kind === kind && d.label && !['default', 'communications'].includes(d.deviceId));
+    el.innerHTML = '<option value="">Bawaan Windows</option>' + found.map((d) =>
+      `<option value="${esc(d.deviceId)}" ${localStorage[id] === d.deviceId ? 'selected' : ''}>${esc(d.label)}</option>`).join('');
+  }
 }
 
-function peoplePage() {
+function groupsHtml() {
   const group = (title, list) => list.length ? `<h2 class="group">${title} (${list.length})</h2><ul>${list.map((p) =>
-    `<li class="row">${avatar(p)}<div class="grow"><strong>${esc(p.name)}</strong><small>${esc(p.pc)} · ${esc(p.ip)}</small></div>
-      ${iconBtn('open', p.id, 'chat', 'Chat')}${callBtns(p)}</li>`).join('')}</ul>` : '';
-  return `<div class="single"><header class="head"><h1>Kontak</h1></header>
+    `<li class="row">${avatar(p)}<div class="grow"><strong>${esc(p.name)}${p.id === state.me.main_pc ? ' (PC utama)' : ''}</strong>
+      <small>${esc(p.pc)} · ${esc(p.ip)} · kode ${code(p.id)}</small></div>
+      ${iconBtn('open', p.id, 'chat', 'Chat')}${callBtn(p)}</li>`).join('')}</ul>` : '';
+  if (!state.people.length) return '<p class="none">Belum ada orang lain. Buka aplikasi ini di PC lain pada jaringan yang sama.</p>';
+  return group('Online', state.people.filter((p) => p.online)) + group('Offline', state.people.filter((p) => !p.online));
+}
+
+const peoplePage = () => `<div class="single"><header class="head"><h1>Kontak</h1></header>
     <p class="lead">Orang di jaringan yang sama muncul otomatis.</p>
-    ${group('Online', DATA.people.filter((p) => p.online))}${group('Offline', DATA.people.filter((p) => !p.online))}
+    <div id="groups"></div>
     <form class="ip" id="ip-form"><label for="ip">Tidak muncul? Hubungkan lewat alamat IP</label>
       <div><input id="ip" placeholder="192.168.1.50" inputmode="decimal" autocomplete="off"><button class="btn">Hubungkan</button></div></form></div>`;
-}
 
 function settingsPage() {
-  const opt = (v, t) => `<option value="${v}" ${state.theme === v ? 'selected' : ''}>${t}</option>`;
+  const theme = localStorage.theme || 'system';
+  const opt = (v, t) => `<option value="${v}" ${theme === v ? 'selected' : ''}>${t}</option>`;
   return `<div class="single"><header class="head"><h1>Pengaturan</h1></header>
     <h2 class="group">Profil</h2>
     <form class="set" id="name-form"><label for="name">Nama yang dilihat orang lain</label>
-      <div><input id="name" maxlength="40" required value="${esc(DATA.me.name)}"><button class="btn">Simpan</button></div></form>
-    <div class="set"><span>Komputer ini</span><span class="value">${DATA.me.pc} · ${DATA.me.ip}</span></div>
+      <div><input id="name" maxlength="40" required value="${esc(state.me.name)}"><button class="btn">Simpan</button></div></form>
+    <div class="set"><span>Komputer ini</span><span class="value">${esc(state.me.pc)} · ${esc(state.me.ip)}</span></div>
+    <div class="set"><span>Kode PC ini<small class="hint">Cocokkan dengan kode di Kontak PC lain untuk memastikan orangnya benar</small></span>
+      <span class="value">${code(state.me.id)}</span></div>
+    <h2 class="group">Auto answer</h2>
+    <div class="set"><label for="main-pc">PC utama<small class="hint">Telepon dari PC ini langsung tersambung tanpa ditekan. Mikrofon dan kamera Anda tetap mati sampai Anda menekannya. Telepon dari PC lain berdering biasa.</small></label>
+      <select id="main-pc"><option value="">Tidak ada</option>${state.people.map((p) =>
+        `<option value="${p.id}" ${p.id === state.me.main_pc ? 'selected' : ''}>${esc(p.name)} · ${code(p.id)}</option>`).join('')}</select></div>
     <h2 class="group">Suara dan video</h2>
-    <div class="set"><label for="mic">Mikrofon</label><select id="mic"><option>Bawaan Windows</option></select></div>
-    <div class="set"><label for="cam">Kamera</label><select id="cam"><option>Bawaan Windows</option></select></div>
+    <div class="set"><label for="mic">Mikrofon</label><select id="mic"><option value="">Bawaan Windows</option></select></div>
+    <div class="set"><label for="speaker">Speaker</label><select id="speaker"><option value="">Bawaan Windows</option></select></div>
+    <div class="set"><label for="cam">Kamera</label><select id="cam"><option value="">Bawaan Windows</option></select></div>
+    <h2 class="group">File</h2>
+    <div class="set"><span>Folder file diterima<small class="hint">${esc(state.me.folder)}</small></span>
+      <button class="btn quiet" data-act="pickFolder">Ganti folder</button></div>
     <h2 class="group">Aplikasi</h2>
-    <div class="set"><label for="theme">Tema</label><select id="theme">${opt('system', 'Ikuti Windows')}${opt('light', 'Terang')}${opt('dark', 'Gelap')}</select></div>
-    <div class="set"><span>Folder file diterima</span><button class="btn quiet" data-act="soon">Pilih folder</button></div>
-    <div class="set"><label for="notif">Notifikasi pesan baru</label><input type="checkbox" class="switch" id="notif" checked></div>
-    <div class="set"><label for="boot">Buka saat Windows menyala</label><input type="checkbox" class="switch" id="boot"></div></div>`;
+    <div class="set"><span>Versi ${esc(state.version)}<small class="hint">Saat update, aplikasi tertutup sebentar lalu terbuka lagi. Chat dan pengaturan tetap ada.</small></span><span id="update-row">${updateHtml()}</span></div>
+    <div class="set"><label for="notify">Notifikasi pesan baru<small class="hint">Muncul saat jendela tidak sedang dipakai</small></label>
+      <select id="notify">${[['full', 'Nama dan isi pesan'], ['name', 'Nama saja'], ['off', 'Mati']].map(([v, t]) =>
+        `<option value="${v}" ${state.me.notify === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+    <div class="set"><label for="theme">Tema</label><select id="theme">${opt('system', 'Ikuti Windows')}${opt('light', 'Terang')}${opt('dark', 'Gelap')}</select></div></div>`;
 }
 
-const PAGES = { chat: chatPage, calls: callsPage, files: filesPage, people: peoplePage, settings: settingsPage };
-function render() {
+const PAGES = {
+  chat: chatPage,
+  calls: callsPage,
+  files: filesPage,
+  people: peoplePage,
+  settings: settingsPage,
+};
+
+function update(toBottom = false) {
   renderMenu();
+  if (state.page === 'chat') updateChat(toBottom);
+  if (state.page === 'people') $('#groups').innerHTML = groupsHtml();
+  if (state.page === 'files') loadFiles().catch(toast);
+  if (state.page === 'settings') $('#update-row').innerHTML = updateHtml();
+}
+function render() {
   $('#page').innerHTML = PAGES[state.page]();
-  const m = $('#messages');
-  if (m) m.scrollTop = m.scrollHeight;
+  update(true);
+  if (state.page === 'calls') loadCalls().catch(toast);
+  if (state.page === 'settings') loadDevices().catch(toast);
 }
 
-/* ---------- Layar panggilan (simulasi) ---------- */
-let callTimer;
-function startCall(id, type, phase) {
-  clearTimeout(callTimer);
-  state.call = { id, type, phase, seconds: 0, mic: true, cam: type === 'video', share: false };
-  renderCall();
-  if (phase === 'ringing') callTimer = setTimeout(connectCall, 2500);
+/* ---------- Data ---------- */
+let loading = false;
+let again = false;
+async function refresh() {
+  if (loading) { again = true; return; }
+  loading = true;
+  try {
+    do {
+      again = false;
+      const chat = state.chat;
+      const [snap, messages] = await Promise.all([invoke('snapshot'), chat ? invoke('messages', { peer: chat }) : []]);
+      Object.assign(state, snap);
+      if (chat !== state.chat) { again = true; continue; }
+      state.messages = messages;
+      update();
+      checkCallPeer();
+      markRead();
+    } while (again);
+  } catch (e) {
+    toast(`Data gagal dimuat: ${e}`);
+  } finally {
+    loading = false;
+  }
 }
-function connectCall() {
-  clearTimeout(callTimer);
-  state.call.phase = 'active';
-  renderCall();
-  callTimer = setInterval(() => {
-    state.call.seconds++;
-    $('#call-status').textContent = clock(state.call.seconds);
-  }, 1000);
-}
-function endCall() {
-  clearTimeout(callTimer);
-  const c = state.call;
-  const missed = c.phase !== 'active';
-  DATA.calls.unshift({ who: c.id, type: c.type, dir: c.phase === 'incoming' ? 'missed' : c.incoming ? 'in' : 'out',
-    when: `Hari ini, ${now()}`, note: missed ? (c.phase === 'incoming' ? 'Ditolak' : 'Dibatalkan') : clock(c.seconds) });
-  state.call = null;
-  $('#call').hidden = true;
-  if (state.page === 'calls') render();
-}
-const clock = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}.${String(s % 60).padStart(2, '0')}`;
 
-function renderCall() {
-  const c = state.call;
-  const p = person(c.id);
-  const kind = c.type === 'video' ? 'Video call' : 'Telepon';
-  const status = { ringing: 'Memanggil', incoming: `${kind} masuk`, active: clock(c.seconds) }[c.phase];
-  const ctl = (act, ic, label, on) =>
-    `<button data-act="${act}" class="ctl" aria-pressed="${on}"><span>${icon(ic)}</span>${label}</button>`;
-  const controls = c.phase === 'incoming'
-    ? `<button class="ctl end" data-act="hangup"><span>${icon('phone')}</span>Tolak</button>
-       <button class="ctl accept" data-act="accept"><span>${icon(c.type === 'video' ? 'video' : 'phone')}</span>Terima</button>`
-    : `${ctl('mic', 'mic', c.mic ? 'Mikrofon aktif' : 'Mikrofon mati', c.mic)}
-       ${ctl('cam', 'video', c.cam ? 'Kamera aktif' : 'Kamera mati', c.cam)}
-       ${ctl('share', 'screen', c.share ? 'Layar dibagikan' : 'Bagikan layar', c.share)}
-       <button class="ctl end" data-act="hangup"><span>${icon('phone')}</span>Akhiri</button>`;
-  $('#call').innerHTML = `<div class="call-body">${avatar(p, 'big')}<h2>${esc(p.name)}</h2><p id="call-status">${status}</p></div>
-    ${c.cam && c.phase !== 'incoming' ? `<div class="self">${avatar({ name: DATA.me.name })}<small>Kamera Anda</small></div>` : ''}
-    <div class="controls">${controls}</div>`;
-  $('#call').hidden = false;
+// Hanya dianggap dibaca jika percakapannya terbuka dan jendela sedang dipakai.
+function markRead() {
+  if (state.page === 'chat' && state.chat && document.hasFocus() && person(state.chat)?.unread) {
+    invoke('mark_read', { peer: state.chat }).catch(toast);
+  }
 }
 
 /* ---------- Interaksi ---------- */
 const ACTIONS = {
-  page: (id) => { state.page = id; render(); },
-  open: (id) => {
-    DATA.chats[id] ??= { unread: 0, messages: [] };
-    DATA.chats[id].unread = 0;
-    Object.assign(state, { page: 'chat', chat: id });
+  page: (id) => { state.page = id; render(); markRead(); },
+  open: async (id) => {
+    const messages = await invoke('messages', { peer: id });
+    Object.assign(state, { page: 'chat', chat: id, messages });
     render();
     $('#text').focus();
+    markRead();
   },
   close: () => { state.chat = null; render(); },
-  attach: () => $('#picker').click(),
-  audio: (id) => startCall(id, 'audio', 'ringing'),
-  video: (id) => startCall(id, 'video', 'ringing'),
-  incoming: () => { startCall('sari', 'video', 'incoming'); state.call.incoming = true; },
-  accept: connectCall,
-  hangup: endCall,
-  mic: () => { state.call.mic = !state.call.mic; renderCall(); },
-  cam: () => { state.call.cam = !state.call.cam; renderCall(); },
-  share: () => { state.call.share = !state.call.share; renderCall(); },
-  filter: (id) => { state.filter = id; render(); },
-  cancel: (i) => { DATA.files.splice(i, 1); render(); toast('Pengiriman file dibatalkan'); },
-  soon: () => toast('Fungsi ini aktif setelah aplikasi dipasang di Windows'),
+  call: (id) => startCall(id),
+  videoCall: (id) => startCall(id, true),
+  accept: () => accept(call),
+  acceptVideo: () => accept(call, true),
+  hangup,
+  checkUpdate: async () => {
+    toast('Memeriksa update');
+    await findUpdate();
+    toast(newVersion ? `Versi ${newVersion} tersedia` : 'Aplikasi sudah versi terbaru');
+  },
+  update: async () => {
+    if (updating) return;
+    showUpdating('Menyiapkan');
+    try { await invoke('install_update'); } finally { showUpdating(''); }
+  },
+  mic: toggleMic,
+  camera: () => switchVideo('camera'),
+  screen: () => switchVideo('screen'),
+  ...FILE_ACTIONS,
 };
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-act]');
-  if (b) ACTIONS[b.dataset.act](b.dataset.id);
+  if (b) Promise.resolve(ACTIONS[b.dataset.act](b.dataset.id)).catch(toast);
 });
 document.addEventListener('input', (e) => {
-  if (e.target.id === 'search') $('#chat-list').innerHTML = chatListHtml(e.target.value);
-});
-document.addEventListener('submit', (e) => {
-  e.preventDefault();
-  if (e.target.id === 'composer') {
-    const text = $('#text').value.trim();
-    if (!text) return;
-    send({ text });
-    render();
-    $('#text').focus();
-  } else if (e.target.id === 'name-form') {
-    const name = $('#name').value.trim();
-    if (!name) return;
-    DATA.me.name = name;
-    renderMenu();
-    toast('Nama disimpan');
-  } else if (e.target.id === 'ip-form') {
-    const ip = $('#ip').value.trim();
-    const ok = /^(\d{1,3}\.){3}\d{1,3}$/.test(ip) && ip.split('.').every((n) => n <= 255);
-    toast(ok ? 'Koneksi IP aktif setelah mesin jaringan dibuat' : 'Alamat IP belum benar. Contoh: 192.168.1.50');
-  }
-});
-document.addEventListener('change', (e) => {
-  if (e.target.id === 'theme') {
-    state.theme = e.target.value;
-    document.documentElement.dataset.theme = state.theme;
-  } else if (e.target.id === 'picker') {
-    for (const f of e.target.files) {
-      const mb = f.size / 1048576;
-      const size = mb >= 1 ? `${mb.toFixed(1).replace('.', ',')} MB` : `${Math.max(1, Math.round(f.size / 1024))} KB`;
-      send({ file: { name: f.name, size } });
-      DATA.files.unshift({ name: f.name, size, who: state.chat, dir: 'out', when: `Hari ini, ${now()}` });
-    }
-    e.target.value = '';
-    render();
-  }
+  if (e.target.id === 'search') $('#chat-list').innerHTML = chatListHtml();
 });
 
-render();
+const FORMS = {
+  composer: async () => {
+    const input = $('#text');
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = '';
+    try {
+      await invoke('send', { peer: state.chat, text });
+    } catch (e) {
+      input.value = text;
+      throw e;
+    }
+    $('#messages').scrollTop = $('#messages').scrollHeight;
+  },
+  'name-form': async () => {
+    await invoke('set_name', { name: $('#name').value });
+    toast('Nama disimpan');
+  },
+  'ip-form': async (form) => {
+    const button = form.querySelector('button');
+    button.disabled = true;
+    button.textContent = 'Menghubungkan';
+    try {
+      await invoke('add_ip', { ip: $('#ip').value });
+      $('#ip').value = '';
+      toast('Terhubung');
+    } finally {
+      button.disabled = false;
+      button.textContent = 'Hubungkan';
+    }
+  },
+};
+document.addEventListener('submit', (e) => {
+  e.preventDefault();
+  FORMS[e.target.id](e.target).catch(toast);
+});
+document.addEventListener('change', (e) => {
+  const { id, value } = e.target;
+  if (['mic', 'speaker', 'cam'].includes(id)) localStorage[id] = value;
+  if (id === 'notify') invoke('set_notify', { mode: value }).catch(toast);
+  if (id === 'main-pc') {
+    invoke('set_main_pc', { id: value })
+      .then(() => toast(value ? `Telepon dari ${person(value).name} akan tersambung otomatis` : 'Auto answer dimatikan'), toast);
+  }
+  if (id === 'theme') {
+    localStorage.theme = e.target.value;
+    document.documentElement.dataset.theme = e.target.value;
+  }
+});
+window.addEventListener('focus', markRead);
+
+document.documentElement.dataset.theme = localStorage.theme || 'system';
+(async () => {
+  await listen('changed', refresh);
+  await listen('progress', (e) => onProgress(e.payload));
+  await listen('tauri://drag-drop', (e) => onDrop(e.payload.paths));
+  await listen('update', (e) => showUpdating(e.payload.size ? `${percent(e.payload.done, e.payload.size)}%` : 'Mengunduh'));
+  await listen('open-chat', (e) => ACTIONS.open(e.payload).catch(toast));
+  await listen('call', (e) => onSignal(e.payload).catch(toast));
+  state.version = await window.__TAURI__.app.getVersion();
+  Object.assign(state, await invoke('snapshot'));
+  render();
+  if (localStorage.version && localStorage.version !== state.version) toast(`Aplikasi sekarang versi ${state.version}`);
+  localStorage.version = state.version;
+  // Diam saja jika sedang tanpa internet: chat dan telepon tidak membutuhkannya.
+  const quiet = () => updating || findUpdate().catch(() => {});
+  quiet();
+  setInterval(quiet, 6 * 3600 * 1000);
+})().catch(toast);

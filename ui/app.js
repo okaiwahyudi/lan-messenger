@@ -273,7 +273,7 @@ function settingsPage() {
     <div class="set"><label for="autoMedia">Foto dan video langsung tampil<small class="hint">Sampai 25 MB diterima tanpa ditanya dulu, dan disimpan di folder di atas. File lain tetap menunggu tombol Terima.</small></label>
       <select id="autoMedia"><option value="on">Aktif</option><option value="off" ${state.me.auto_media ? '' : 'selected'}>Mati</option></select></div>
     <h2 class="group">Lagu</h2>
-    <div class="set"><label for="shareSong">Tampilkan lagu yang saya dengar<small class="hint">Muncul di bawah nama Anda di PC lain. Jika browser ikut dipilih, judul video yang Anda tonton juga terlihat.</small><small class="hint" id="my-song"></small></label>
+    <div class="set"><label for="shareSong">Tampilkan lagu yang saya dengar<small class="hint">Muncul di bawah nama Anda di PC lain. Dengan pilihan browser, judul video yang Anda tonton juga terlihat orang lain.</small><small class="hint" id="my-song"></small></label>
       <select id="shareSong">${[['off', 'Mati'], ['music', 'Aplikasi musik saja'], ['all', 'Aplikasi musik dan browser']].map(([v, t]) =>
         `<option value="${v}" ${state.me.share_song === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
     <h2 class="group">Aplikasi</h2>

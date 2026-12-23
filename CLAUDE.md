@@ -70,7 +70,8 @@ beberapa jendela di satu PC. Chat grup (teks) juga selesai dan lulus uji yang sa
   layar dibagikan. Tombol pintas hanya dipesan selama panggilan.
 - Kotak notifikasi dan pengingat tidak boleh merebut ketikan dari program lain. Untuk tahu
   jendela sedang dipakai, pakai `in_use`, bukan `is_focused` atau `document.hasFocus`.
-- Lagu: bawaannya mati. Browser hanya ikut jika dipilih, karena judul video bisa bersifat pribadi.
+- Lagu: bawaannya nyala, termasuk browser (keputusan pemilik). Karena judul video ikut terlihat, penjelasannya
+  di Pengaturan harus tetap ada.
 - Chat saat panggilan memakai halaman chat yang sama (kelas `call-chat`), bukan salinan.
 - `additionalBrowserArgs` di `tauri.conf.json` wajib: suara tanpa klik dan alamat IP
   asli di WebRTC (tanpa itu auto answer gagal).

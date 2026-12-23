@@ -54,9 +54,9 @@ impl Node {
 
     /* ---------- Lagu ---------- */
 
-    /// off, music, atau all (termasuk browser).
+    /// off, music, atau all (termasuk browser; bawaan).
     pub fn share_song(&self) -> String {
-        self.store.get("share_song").ok().flatten().unwrap_or_else(|| "off".into())
+        self.store.get("share_song").ok().flatten().unwrap_or_else(|| "all".into())
     }
 
     pub fn set_share_song(&self, mode: &str) -> Result<(), String> {
@@ -183,6 +183,7 @@ mod tests {
     async fn lagu_terlihat_lalu_hilang() {
         let (da, db) = (Dir::new(), Dir::new());
         let (a, b) = (node(&da).await, node(&db).await);
+        assert_eq!(a.share_song(), "all");
         a.set_song("Senja · Arka");
         a.dial(addr(&b), None).await.unwrap();
         // Lagu yang sudah diputar sebelum tersambung ikut terlihat.

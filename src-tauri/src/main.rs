@@ -42,7 +42,8 @@ pub(crate) fn open_window(app: &AppHandle) {
 /// Benar jika jendela ini yang sedang dipakai. `is_focused` tidak cukup: Windows juga menandai
 /// jendela yang dimunculkan pengingat sebagai aktif, padahal pengguna sedang di program lain.
 pub(crate) fn in_use(w: &WebviewWindow) -> bool {
-    if !w.is_visible().unwrap_or(false) {
+    // Jendela yang mengecil di taskbar kadang masih tercatat aktif.
+    if !w.is_visible().unwrap_or(false) || w.is_minimized().unwrap_or(false) {
         return false;
     }
     // Hanya untuk uji coba otomatis dengan beberapa jendela sekaligus.

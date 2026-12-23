@@ -16,7 +16,8 @@ document.addEventListener('keydown', (e) => {
   $('#composer').requestSubmit();
 });
 
-const replies = new Map(); // percakapan -> uid pesan yang sedang dibalas
+const replies = new Map(); // percakapan -> uid pesan yang sedang dibalas, atau { song } saat mengomentari lagu
+const urgents = new Set(); // percakapan yang pesan berikutnya ditandai penting
 
 const nameIn = (chat, id) => {
   if (id === state.me.id) return 'Anda';
@@ -26,7 +27,9 @@ const nameIn = (chat, id) => {
 const quoteText = (m) => (m.file && !mediaKind(m.text) ? `File: ${m.text}` : lastText(m));
 
 const replyBtn = (m) => `<button class="reply-btn" type="button" data-act="reply" data-id="${esc(m.uid)}" aria-label="Balas" title="Balas">${icon('reply')}</button>`;
-const quoteHtml = (m) => (m.re ? `<button class="quote" type="button" data-act="toQuoted" data-id="${esc(m.re.uid)}" title="Lihat pesan aslinya">
+const urgentHtml = (m) => (m.urgent && !m.gone ? '<b class="urgent">Penting</b>' : '');
+const songQuoteHtml = (re) => `<div class="quote"><strong>Lagu yang didengar ${esc(nameIn(state.chat, re.from))}</strong><span>${esc(re.text)}</span></div>`;
+const quoteHtml = (m) => (m.re?.uid === SONG_UID ? songQuoteHtml(m.re) : m.re ? `<button class="quote" type="button" data-act="toQuoted" data-id="${esc(m.re.uid)}" title="Lihat pesan aslinya">
   <strong>${esc(nameIn(state.chat, m.re.from))}</strong><span>${esc(m.re.text)}</span></button>` : '');
 
 function setReply(chat, uid) {
@@ -37,17 +40,24 @@ function drawReply() {
   const bar = $('#reply-bar');
   if (!bar) return;
   const editing = edits.get(state.chat);
+  const urgent = urgents.has(state.chat);
+  $('#composer [data-act="urgent"]').setAttribute('aria-pressed', urgent);
+  $('#text').placeholder = urgent ? 'Tulis pesan penting' : 'Tulis pesan';
+  const { song } = (!editing && replies.get(state.chat)) || {};
   const m = state.messages.find((x) => x.uid === (editing ?? replies.get(state.chat)) && !x.gone);
   const stay = keepEnd();
-  bar.hidden = !m;
-  bar.innerHTML = m ? `<div class="grow"><strong>${editing ? 'Mengedit pesan' : `Membalas ${esc(m.me ? 'pesan Anda' : nameIn(state.chat, m.sender || state.chat))}`}</strong><small>${esc(quoteText(m))}</small></div>${iconBtn('noReply', '', 'cross', 'Batal')}` : '';
+  bar.hidden = !m && !song;
+  if (song) bar.innerHTML = `<div class="grow"><strong>Mengomentari lagu ${esc(nameIn(state.chat, state.chat))}</strong><small>♪ ${esc(song)}</small></div>${iconBtn('noReply', '', 'cross', 'Batal')}`;
+  else bar.innerHTML = m ? `<div class="grow"><strong>${editing ? 'Mengedit pesan' : `Membalas ${esc(m.me ? 'pesan Anda' : nameIn(state.chat, m.sender || state.chat))}`}</strong><small>${esc(quoteText(m))}</small></div>${iconBtn('noReply', '', 'cross', 'Batal')}` : '';
   stay();
 }
 
 // Semua teks dari kotak ketik, GIF, dan keterangan foto lewat sini supaya kutipannya ikut.
 async function sendText(peer, text) {
   const re = replies.get(peer) ?? null;
-  await invoke('send', { peer, text, re });
+  const urgent = urgents.has(peer);
+  await invoke('send', { peer, text, re: re?.song ? null : re, song: re?.song ?? null, urgent });
+  if (urgent) { urgents.delete(peer); drawReply(); }
   if (re && replies.get(peer) === re) setReply(peer, null);
 }
 
@@ -65,6 +75,12 @@ const REPLY_ACTIONS = {
     const messages = await invoke('messages', { peer: state.chat, upto: uid });
     if (!messages.some((m) => m.uid === uid)) return toast('Pesan aslinya tidak ada di sini lagi');
     await openAt(state.chat, uid);
+  },
+  // Berlaku untuk satu pesan berikutnya saja.
+  urgent: () => {
+    if (!urgents.delete(state.chat)) urgents.add(state.chat);
+    drawReply();
+    $('#text').focus();
   },
   ping: async () => {
     await invoke('send', { peer: state.chat, text: PING });

@@ -15,12 +15,12 @@ di jaringan lokal yang sama, tanpa internet.
 Sudah bisa: menemukan PC lain secara otomatis dan chat terenkripsi, termasuk
 pesan tertunda untuk PC yang sedang offline, telepon, auto answer khusus dari
 PC utama, berbagi file yang bisa dilanjutkan jika terputus, video call, berbagi
-layar, notifikasi mencolok dengan bunyi pilihan, pengingat pesan yang belum dibalas,
+layar, notifikasi dengan bunyi pilihan, pengingat pesan penting yang belum dibalas,
 kartu panggilan masuk dan video kecil di atas program lain, tombol pintas, chat saat panggilan, chat grup, foto profil,
 balas pesan, emoji dan GIF, PING!!!, foto dan video yang langsung tampil, tanda sedang mengetik,
 lagu yang sedang didengar, serta Setup dengan tombol Update. Pesan bisa diedit, dihapus,
 diberi reaksi, diteruskan, dan dicari; ada pesan suara, screenshot dengan coretan, pengumuman ke semua orang, dan
-file di grup. Belum ada: panggilan grup.
+file di grup. Grup bisa telepon dan video call sampai 8 orang, pesan bisa ditandai penting, dan lagu teman bisa dikomentari.
 
 Internet hanya dipakai untuk memeriksa dan mengunduh update dari GitHub.
 

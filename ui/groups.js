@@ -24,13 +24,13 @@ function groupMessageHtml(g, m, prev) {
   const name = named ? `<strong class="from from${parseInt(m.sender.slice(0, 4), 16) % 6}">${esc(memberName(g, m.sender))}</strong>` : '';
   if (m.file) return fileMessageHtml({ peer: g.id, uid: m.uid, me: m.me, name: m.text, from: m.sender, ...m.file }, m, name);
   return `<div class="msg ${m.me ? 'mine' : ''} ${photoOf(m.text) ? 'media' : ''}" data-uid="${esc(m.uid)}">${toolsHtml(m)}
-    ${name}${quoteHtml(m)}${m.gone ? GONE : textHtml(m, m.sender)}
+    ${name}${urgentHtml(m)}${quoteHtml(m)}${m.gone ? GONE : textHtml(m, m.sender)}
     <small class="meta">${hour(m.ts)}${m.edited ? ' · diedit' : ''}${m.me && !m.gone ? ` · ${groupStatus(m.tally)}` : ''}${keepHtml(m)}</small>${reactsHtml(m)}</div>`;
 }
 
 function groupHeadHtml(g) {
   const about = g.state === 'in' ? `${g.members.length} anggota · ${g.members.filter((m) => isOnline(m.id)).length} online` : 'Anda bukan anggota lagi';
-  return `${avatar(g)}<div class="grow"><h2>${esc(g.name)}</h2>${typingHtml(g) || `<small>${about}${g.muted ? ' · dibisukan' : ''}</small>`}</div>${iconBtn('groupInfo', g.id, 'info', 'Info grup')}${iconBtn('askDeleteChat', g.id, 'trash', 'Hapus chat')}`;
+  return `${avatar(g)}<div class="grow"><h2>${esc(g.name)}</h2>${typingHtml(g) || roomHtml(g) || `<small>${about}${g.muted ? ' · dibisukan' : ''}</small>`}</div>${roomBtns(g)}${iconBtn('groupInfo', g.id, 'info', 'Info grup')}${iconBtn('askDeleteChat', g.id, 'trash', 'Hapus chat')}`;
 }
 
 /* ---------- Kotak dialog ---------- */

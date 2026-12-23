@@ -53,7 +53,7 @@ fn group_wire(group: String, m: Message) -> Wire {
         Some(f) => (format!("[File] {}. Perbarui LAN Messenger untuk membukanya.", m.text), Some((m.text, f.size))),
         None => (m.text, None),
     };
-    Wire::GroupMsg { group, uid: m.uid, text, ts: m.ts, re: m.re, file }
+    Wire::GroupMsg { group, uid: m.uid, text, ts: m.ts, re: m.re, file, urgent: m.urgent }
 }
 
 impl Node {
@@ -129,11 +129,11 @@ impl Node {
         Ok(())
     }
 
-    pub(crate) fn send_group(&self, group: &str, body: &str, re: Option<Quote>, file: Option<(&Path, u64)>) -> Result<(), String> {
+    pub(crate) fn send_group(&self, group: &str, body: &str, re: Option<Quote>, file: Option<(&Path, u64)>, urgent: bool) -> Result<(), String> {
         let one = self.groups.lock().unwrap();
         let g = self.store.group(group).map_err(text)?.filter(|g| g.state == "in").ok_or("Anda bukan anggota grup ini lagi.")?;
         let mut m = Message::new(Uuid::new_v4().to_string(), true, body.into(), now(), "sent");
-        m.re = re;
+        (m.re, m.urgent) = (re, urgent);
         let to = g.others(&self.id);
         let rec = file.map(|(path, size)| {
             m.file = Some(FileInfo { size, state: "shared".into() });
@@ -306,7 +306,7 @@ impl Node {
             // Notifikasi menyentuh jendela di utas utama, yang mungkin sedang menunggu kunci ini.
             drop(one);
             if old.is_none() {
-                (self.notify)(Event::NewMessage { peer: g.id, name: g.name, text: notes.remove(0), remind: false, ping: false });
+                (self.notify)(Event::NewMessage { peer: g.id, name: g.name, text: notes.remove(0), urgent: false, remind: false, ping: false });
             }
         }
         Ok(())
@@ -325,7 +325,7 @@ impl Node {
         Ok(())
     }
 
-    pub(crate) fn on_group_msg(&self, from: &str, group: String, uid: String, body: String, ts: i64, re: Option<Quote>, file: Option<(String, u64)>, link: &Link) -> Res<()> {
+    pub(crate) fn on_group_msg(&self, from: &str, group: String, uid: String, body: String, ts: i64, re: Option<Quote>, file: Option<(String, u64)>, urgent: bool, link: &Link) -> Res<()> {
         if uid.len() > 64 || body.chars().count() > MAX_TEXT {
             return Err("pesan grup tidak sah".into());
         }
@@ -336,6 +336,7 @@ impl Node {
         let mut m = Message::new(uid.clone(), false, body, ts.min(now()), "new");
         m.sender = from.into();
         m.re = re.and_then(|q| self.check_quote(&group, q));
+        m.urgent = urgent;
         let file = file.map(|(name, size)| (safe_name(&name), size));
         let fresh = match &file {
             Some((name, size)) => {
@@ -361,7 +362,7 @@ impl Node {
             let ping = self.on_ping(from, &g.id, &m.text);
             let what = if file.is_some() { sending(&m.text) } else { preview(&m.text).into() };
             let text = format!("{}: {what}", self.member_name(&g, from));
-            (self.notify)(Event::NewMessage { peer: g.id, name: g.name, text, remind: false, ping });
+            (self.notify)(Event::NewMessage { peer: g.id, name: g.name, text, urgent, remind: false, ping });
         }
         Ok(())
     }
@@ -518,7 +519,7 @@ pub(crate) mod tests {
         let e = Dir::new();
         let e = (node(&e).await, e);
         meet(&e.0, &c).await;
-        e.0.post(&c.id, Wire::GroupMsg { group: g.clone(), uid: "x".into(), text: "spam".into(), ts: 0, re: None, file: None });
+        e.0.post(&c.id, Wire::GroupMsg { group: g.clone(), uid: "x".into(), text: "spam".into(), ts: 0, re: None, file: None, urgent: false });
         b.send(&g, "asli").unwrap();
         until("pesan asli", || texts(&c, &g) == ["asli"]).await;
         sleep(Duration::from_millis(200)).await;

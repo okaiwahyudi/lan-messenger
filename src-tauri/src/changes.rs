@@ -174,7 +174,7 @@ impl Node {
                         Some(g) => (g.name, format!("{who}: {body}")),
                         None => (who, body),
                     };
-                    (self.notify)(Event::NewMessage { peer: chat.into(), name, text: body, remind: false, ping: false });
+                    (self.notify)(Event::NewMessage { peer: chat.into(), name, text: body, urgent: false, remind: false, ping: false });
                 }
             }
             _ => {}
@@ -212,7 +212,7 @@ impl Node {
     }
 
     /// Dikirim sebagai pesan biasa ke chat setiap orang, jadi tetap sampai ke yang sedang offline.
-    pub fn broadcast(&self, to: &[String], body: &str) -> Result<(), String> {
+    pub fn broadcast(&self, to: &[String], body: &str, urgent: bool) -> Result<(), String> {
         let body = body.trim();
         let full = format!("{ANNOUNCE}{body}");
         if body.is_empty() || full.chars().count() > MAX_TEXT {
@@ -226,10 +226,11 @@ impl Node {
             if !self.store.has_contact(peer).map_err(text)? {
                 continue;
             }
-            let m = Message::new(Uuid::new_v4().to_string(), true, full.clone(), ts, "wait");
+            let mut m = Message::new(Uuid::new_v4().to_string(), true, full.clone(), ts, "wait");
+            m.urgent = urgent;
             self.store.add_message(peer, &m).map_err(text)?;
             self.store.add_announce(&id, peer, &m.uid, body, ts).map_err(text)?;
-            self.post(peer, Wire::Msg { uid: m.uid, text: m.text, ts, re: None });
+            self.post(peer, Wire::Msg { uid: m.uid, text: m.text, ts, re: None, urgent });
         }
         (self.notify)(Event::Changed);
         Ok(())
@@ -332,7 +333,7 @@ mod tests {
         until("ditolak", || a.files().unwrap()[0].state == "declined").await;
         assert!(b.store.search("rahasia").unwrap().is_empty());
         // Kiriman ulang dari pengirim bukan pesan baru.
-        a.post(&b.id, Wire::Msg { uid, text: "rahasia".into(), ts: 0, re: None });
+        a.post(&b.id, Wire::Msg { uid, text: "rahasia".into(), ts: 0, re: None, urgent: false });
         a.send(&b.id, "baru").unwrap();
         until("pesan baru", || texts(&b, &a.id) == ["baru"]).await;
     }
@@ -407,13 +408,13 @@ mod tests {
     async fn pengumuman_dan_pencarian() {
         let d = dirs();
         let ([a, b, c], g) = three(&d).await;
-        a.broadcast(&[b.id.clone(), c.id.clone()], "Besok libur 100%").unwrap();
+        a.broadcast(&[b.id.clone(), c.id.clone()], "Besok libur 100%", false).unwrap();
         until("sampai", || [&b, &c].iter().all(|n| texts(n, &a.id).len() == 1)).await;
         b.mark_read(&a.id).unwrap();
         until("dibaca B", || a.announces().unwrap()[0].to.iter().any(|(id, s)| *id == b.id && s == "read")).await;
         let one = a.announces().unwrap().remove(0);
         assert_eq!((one.text.as_str(), one.to.len()), ("Besok libur 100%", 2));
-        assert!(a.broadcast(&[], "x").is_err() && a.broadcast(&[b.id.clone()], " ").is_err());
+        assert!(a.broadcast(&[], "x", false).is_err() && a.broadcast(&[b.id.clone()], " ", false).is_err());
 
         a.send(&g, "ambil di Gudang_B").unwrap();
         until("grup", || texts(&b, &g).len() == 1).await;

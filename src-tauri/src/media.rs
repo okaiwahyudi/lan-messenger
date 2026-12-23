@@ -154,6 +154,16 @@ impl Node {
     /* ---------- Foto grup ---------- */
 
     /// None berarti belum pernah diketahui: jangan dikabarkan, supaya tidak menghapus foto di PC lain.
+    /// Foto orang atau grup: hash-nya, dan ID PC tempat isinya bisa diminta.
+    pub fn face(&self, chat: &str) -> Option<(String, String)> {
+        let photo = if crate::groups::is_group(chat) {
+            (self.group_photo(chat)?, self.store.group(chat).ok()??.owner)
+        } else {
+            (self.store.contact_photo(chat).ok()??, chat.into())
+        };
+        Some(photo).filter(|(hash, _)| !hash.is_empty())
+    }
+
     pub fn group_photo(&self, group: &str) -> Option<String> {
         self.store.get(&format!("gphoto:{group}")).ok().flatten()
     }

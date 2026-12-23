@@ -73,6 +73,7 @@ const FIND_ACTIONS = {
     openDialog(`<form id="announce-form"><h2>Kirim pengumuman</h2>
       <div class="field"><label for="announce-text">Masuk ke chat setiap orang, dan terlihat siapa yang sudah membaca</label>
         <textarea id="announce-text" rows="3" maxlength="3900" required autofocus placeholder="Contoh: Besok kantor libur"></textarea></div>
+      <label class="check"><input type="checkbox" id="announce-urgent"> Tandai penting<small>Notifikasinya besar dan tetap tampil sampai ditutup</small></label>
       <strong>Dikirim ke</strong><div class="picks short">${pickHtml(state.people, true)}</div>
       <div class="ends"><button class="btn quiet" type="button" data-act="closeDialog">Batal</button><button class="btn">Kirim pengumuman</button></div></form>
       ${old.length ? `<h3>Pengumuman sebelumnya</h3><div class="sent-list">${old.map(sentHtml).join('')}</div>` : ''}`);
@@ -81,7 +82,7 @@ const FIND_ACTIONS = {
 const FIND_FORMS = {
   'announce-form': (form) => once(form, async () => {
     const to = picked();
-    await invoke('announce', { to, text: $('#announce-text').value });
+    await invoke('announce', { to, text: $('#announce-text').value, urgent: $('#announce-urgent').checked });
     closeDialog();
     toast(`Pengumuman dikirim ke ${to.length} orang`);
   }),

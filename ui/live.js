@@ -54,6 +54,20 @@ function onPing({ peer, sound }) {
 
 /* ---------- Lagu ---------- */
 const songHtml = (song) => (song ? `<small class="song" title="${esc(song)}">${icon('note')}<span>${esc(song)}</span></small>` : '');
+// Harus sama dengan SONG_UID di live.rs.
+const SONG_UID = 'lagu';
+// Lagu orang lain, dengan ajakan mengomentarinya.
+const songTalkHtml = (p) => (p.song ? `<button class="song" type="button" data-act="commentSong" data-id="${esc(p.id)}" title="Komentari ${esc(p.song)}">${icon('note')}<span>${esc(p.song)}</span><b>Komentari</b></button>` : '');
+const LIVE_ACTIONS = {
+  commentSong: async (id) => {
+    const { song } = person(id);
+    if (!song) return;
+    if (state.chat !== id || state.page !== 'chat') await ACTIONS.open(id);
+    stopEdit(id);
+    setReply(id, { song });
+    $('#text').focus();
+  },
+};
 const mySong = () => {
   if (state.me.share_song === 'off') return '';
   return state.me.song ? `Terlihat orang lain sekarang: ${state.me.song}` : 'Tidak ada lagu yang sedang diputar.';

@@ -19,3 +19,18 @@ button:hover { background: rgb(20 38 63 / .15); }
 .ping p { font-size: 22px; font-weight: 800; }
 @keyframes buzz { from { transform: translateX(-5px) rotate(-.5deg); } to { transform: translateX(5px) rotate(.5deg); } }
 @media (prefers-reduced-motion: reduce) { .card.ping { animation: none; } }
+
+/* Pesan biasa: kecil, tenang, dan menutup sendiri. Ukurannya sama dengan SMALL_WIDTH dan SMALL_CARD di notice.rs. */
+li.calm { height: 68px; padding: 0 12px 8px 0; margin-left: auto; width: 312px; }
+.small { display: flex; align-items: center; gap: 10px; width: 100%; height: 60px; padding: 0 12px; border: 1px solid #33465c; border-radius: 10px; background: #18222e; color: #e8edf3; font-weight: 400; text-align: left; animation: come .18s ease-out; }
+.small:hover { background: #1f2b39; }
+@keyframes come { from { transform: translateX(20px); opacity: 0; } }
+.small .text { flex: 1; min-width: 0; }
+.small .text > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.small strong { font-size: 14px; font-weight: 600; }
+.small .text span { color: #a3b1c0; font-size: 13px; }
+.small i { padding: 0 7px; border-radius: 9px; background: #2f5f9e; color: #fff; font-size: 12px; font-style: normal; line-height: 18px; }
+.face { position: relative; flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; overflow: hidden; background: #3d5f8f; color: #fff; font-size: 13px; font-weight: 600; }
+.face img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.tone1 { background: #1c6e6a; } .tone2 { background: #94406b; } .tone3 { background: #8a5414; } .tone4 { background: #5b4b9c; } .tone5 { background: #4c6470; }
+@media (prefers-reduced-motion: reduce) { .small { animation: none; } }

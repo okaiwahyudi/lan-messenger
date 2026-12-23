@@ -40,6 +40,8 @@ pub struct Message {
     /// Dihapus oleh pengirimnya untuk semua orang.
     pub gone: bool,
     pub edited: bool,
+    /// Ditandai penting oleh pengirimnya: notifikasinya besar dan tidak menutup sendiri.
+    pub urgent: bool,
     /// Siapa dan emojinya.
     pub reacts: Vec<(String, String)>,
 }
@@ -117,7 +119,7 @@ pub struct FileInfo {
 
 impl Message {
     pub fn new(uid: String, me: bool, text: String, ts: i64, status: &str) -> Self {
-        Message { uid, me, text, ts, status: status.into(), file: None, sender: String::new(), tally: None, re: None, gone: false, edited: false, reacts: vec![] }
+        Message { uid, me, text, ts, status: status.into(), file: None, sender: String::new(), tally: None, re: None, gone: false, edited: false, urgent: false, reacts: vec![] }
     }
     /// Kutipan sebagai teks di database. Kosong jika bukan balasan.
     fn re_text(&self) -> String {
@@ -192,7 +194,7 @@ pub struct Call {
     pub video: bool,
 }
 
-const MSG_COLS: &str = "m.uid, m.mine, m.text, m.ts, m.status, f.size, f.state, m.sender, m.re, m.gone, m.edited";
+const MSG_COLS: &str = "m.uid, m.mine, m.text, m.ts, m.status, f.size, f.state, m.sender, m.re, m.gone, m.edited, m.urgent";
 const MSG_FROM: &str = "messages m LEFT JOIN files f ON f.peer=m.peer AND f.mine=m.mine AND f.uid=m.uid";
 
 fn message(r: &rusqlite::Row) -> Db<Message> {
@@ -201,7 +203,7 @@ fn message(r: &rusqlite::Row) -> Db<Message> {
         Some(n) => Some(FileInfo { size: n as u64, state: r.get(6)? }),
         None => None,
     };
-    Ok(Message { uid: r.get(0)?, me: r.get(1)?, text: r.get(2)?, ts: r.get(3)?, status: r.get(4)?, file, sender: r.get(7)?, tally: None, re: serde_json::from_str(&r.get::<_, String>(8)?).ok(), gone: r.get(9)?, edited: r.get(10)?, reacts: vec![] })
+    Ok(Message { uid: r.get(0)?, me: r.get(1)?, text: r.get(2)?, ts: r.get(3)?, status: r.get(4)?, file, sender: r.get(7)?, tally: None, re: serde_json::from_str(&r.get::<_, String>(8)?).ok(), gone: r.get(9)?, edited: r.get(10)?, urgent: r.get(11)?, reacts: vec![] })
 }
 
 impl Store {
@@ -261,6 +263,10 @@ impl Store {
         if c.prepare("SELECT gone FROM messages").is_err() {
             c.execute_batch("ALTER TABLE messages ADD COLUMN gone INTEGER NOT NULL DEFAULT 0;
                              ALTER TABLE messages ADD COLUMN edited INTEGER NOT NULL DEFAULT 0")?;
+        }
+        // Database dari versi sebelum pesan bisa ditandai penting.
+        if c.prepare("SELECT urgent FROM messages").is_err() {
+            c.execute_batch("ALTER TABLE messages ADD COLUMN urgent INTEGER NOT NULL DEFAULT 0")?;
         }
         purge(&c)?;
         // Database dari versi sebelum ada foto profil.
@@ -331,6 +337,10 @@ impl Store {
         self.db().query_row("SELECT name FROM contacts WHERE id=?", [id], |r| r.get(0)).optional()
     }
 
+    pub fn contact_photo(&self, id: &str) -> Db<Option<String>> {
+        self.db().query_row("SELECT photo FROM contacts WHERE id=?", [id], |r| r.get(0)).optional()
+    }
+
     pub fn has_contact(&self, id: &str) -> Db<bool> {
         self.db().query_row("SELECT EXISTS(SELECT 1 FROM contacts WHERE id=?)", [id], |r| r.get(0))
     }
@@ -339,8 +349,8 @@ impl Store {
     pub fn add_message(&self, peer: &str, m: &Message) -> Db<bool> {
         self.db()
             .execute(
-                "INSERT OR IGNORE INTO messages(peer, uid, mine, text, ts, status, sender, re) VALUES(?,?,?,?,?,?,?,?)",
-                params![peer, m.uid, m.me, m.text, m.ts, m.status, m.sender, m.re_text()],
+                "INSERT OR IGNORE INTO messages(peer, uid, mine, text, ts, status, sender, re, urgent) VALUES(?,?,?,?,?,?,?,?,?)",
+                params![peer, m.uid, m.me, m.text, m.ts, m.status, m.sender, m.re_text(), m.urgent],
             )
             .map(|n| n > 0)
     }
@@ -477,7 +487,7 @@ impl Store {
              AND m.text NOT LIKE '[GIF] Perbarui LAN%' AND m.text NOT LIKE '[Foto] Perbarui LAN%'
              AND m.peer NOT IN (SELECT id FROM groups WHERE state='left') ORDER BY m.n DESC LIMIT 60"
         ))?;
-        let rows = q.query_map([like], |r| Ok(Found { message: message(r)?, peer: r.get(11)? }))?;
+        let rows = q.query_map([like], |r| Ok(Found { message: message(r)?, peer: r.get("peer")? }))?;
         rows.collect()
     }
 
@@ -776,8 +786,8 @@ impl Store {
     pub fn add_group_message(&self, group: &str, m: &Message, to: &[String], file: Option<&FileRec>) -> Db<()> {
         let mut db = self.db();
         let t = db.transaction()?;
-        t.execute("INSERT INTO messages(peer, uid, mine, text, ts, status, re) VALUES(?,?,1,?,?,?,?)",
-            params![group, m.uid, m.text, m.ts, m.status, m.re_text()])?;
+        t.execute("INSERT INTO messages(peer, uid, mine, text, ts, status, re, urgent) VALUES(?,?,1,?,?,?,?,?)",
+            params![group, m.uid, m.text, m.ts, m.status, m.re_text(), m.urgent])?;
         if let Some(f) = file {
             insert_file(&t, f, m.ts)?;
         }
@@ -791,13 +801,14 @@ impl Store {
     pub fn group_waiting(&self, member: &str) -> Db<Vec<(String, Message)>> {
         let db = self.db();
         let mut q = db.prepare(
-            "SELECT m.peer, m.uid, m.text, m.ts, m.re, f.size, f.state FROM group_out o JOIN messages m ON m.peer=o.gid AND m.mine=1 AND m.uid=o.uid
+            "SELECT m.peer, m.uid, m.text, m.ts, m.re, f.size, f.state, m.urgent FROM group_out o JOIN messages m ON m.peer=o.gid AND m.mine=1 AND m.uid=o.uid
              LEFT JOIN files f ON f.peer=m.peer AND f.mine=1 AND f.uid=m.uid
              WHERE o.member=? AND o.state='wait' AND m.gone<>1 ORDER BY m.n",
         )?;
         let rows = q.query_map([member], |r| {
             let mut m = Message::new(r.get(1)?, true, r.get(2)?, r.get(3)?, "sent");
             m.re = serde_json::from_str(&r.get::<_, String>(4)?).ok();
+            m.urgent = r.get(7)?;
             if let Some(size) = r.get::<_, Option<i64>>(5)? {
                 m.file = Some(FileInfo { size: size as u64, state: r.get(6)? });
             }
@@ -857,7 +868,7 @@ fn purge(db: &Connection) -> Db<()> {
 fn summary(db: &Connection, peer: &str) -> Db<(Option<Message>, i64, i64)> {
     let last = db
         .prepare_cached(&format!("SELECT {MSG_COLS}, m.n FROM {MSG_FROM} WHERE m.peer=? AND m.gone<2 ORDER BY m.n DESC LIMIT 1"))?
-        .query_row([peer], |r| Ok((message(r)?, r.get(11)?)))
+        .query_row([peer], |r| Ok((message(r)?, r.get("n")?)))
         .optional()?;
     let unread = db
         .prepare_cached("SELECT COUNT(*) FROM messages WHERE peer=? AND mine=0 AND status='new'")?

@@ -29,7 +29,11 @@ const TAG: usize = 16;
 pub enum Wire {
     /// `photo`: hash foto profil, kosong jika tidak ada.
     Hello { name: String, pc: String, #[serde(default)] photo: String },
-    Msg { uid: String, text: String, ts: i64, #[serde(default, skip_serializing_if = "Option::is_none")] re: Option<Quote> },
+    /// `urgent`: ditandai penting oleh pengirimnya.
+    Msg {
+        uid: String, text: String, ts: i64, #[serde(default, skip_serializing_if = "Option::is_none")] re: Option<Quote>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")] urgent: bool,
+    },
     Ack { uid: String },
     Read { uid: String },
     /// Tawaran file. Isinya baru dikirim setelah penerima meminta dengan Get.
@@ -40,6 +44,8 @@ pub enum Wire {
     Stop { uid: String, reason: String, sender: bool },
     /// Sinyal panggilan. `data` berisi SDP untuk offer/answer.
     Call { call: String, kind: String, data: String },
+    /// Sinyal telepon grup. Terpisah dari Call karena versi lama memutus koneksi pada jenis Call yang asing.
+    Room { group: String, kind: String, data: String },
     /// Daftar anggota grup, hanya sah dari pengelolanya. Dijawab dengan GroupHave.
     Group { id: String, name: String, owner: String, rev: i64, members: Vec<(String, String)> },
     GroupHave { group: String, rev: i64 },
@@ -51,6 +57,7 @@ pub enum Wire {
         group: String, uid: String, text: String, ts: i64,
         #[serde(default, skip_serializing_if = "Option::is_none")] re: Option<Quote>,
         #[serde(default, skip_serializing_if = "Option::is_none")] file: Option<(String, u64)>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")] urgent: bool,
     },
     /// Pesan `uid` diedit ("edit"), dihapus ("del"), atau diberi reaksi ("react"). `group` kosong untuk chat biasa.
     Change { id: String, group: String, uid: String, kind: String, text: String },

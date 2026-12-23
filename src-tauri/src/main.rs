@@ -10,6 +10,7 @@ mod media;
 mod node;
 mod notice;
 mod preview;
+mod rooms;
 mod screen;
 mod startup;
 mod store;
@@ -68,8 +69,12 @@ fn messages(node: App, peer: &str, upto: Option<&str>) -> Result<Vec<Message>, S
 }
 
 #[tauri::command]
-fn send(app: AppHandle, node: App, peer: &str, text: &str, re: Option<&str>) -> Result<(), String> {
-    node.reply(peer, text, re)?;
+fn send(app: AppHandle, node: App, peer: &str, text: &str, re: Option<&str>, song: Option<&str>, urgent: Option<bool>) -> Result<(), String> {
+    let quote = match song {
+        Some(s) => node.song_quote(peer, s),
+        None => re.and_then(|uid| node.quote(peer, uid)),
+    };
+    node.say(peer, text, quote, urgent.unwrap_or_default())?;
     notice::replied(&app, peer);
     Ok(())
 }
@@ -128,8 +133,8 @@ async fn search_messages(node: App<'_>, q: String) -> Result<Vec<store::Found>, 
 }
 
 #[tauri::command]
-fn announce(node: App, to: Vec<String>, text: &str) -> Result<(), String> {
-    node.broadcast(&to, text)
+fn announce(node: App, to: Vec<String>, text: &str, urgent: bool) -> Result<(), String> {
+    node.broadcast(&to, text, urgent)
 }
 
 #[tauri::command]
@@ -194,6 +199,11 @@ fn set_main_pc(node: App, id: &str) -> Result<(), String> {
 #[tauri::command]
 fn signal(node: App, peer: &str, call: String, kind: String, data: String) -> Result<(), String> {
     node.signal(peer, call, kind, data)
+}
+
+#[tauri::command]
+fn room_signal(node: App, group: &str, to: Option<&str>, kind: &str, data: &str) -> Result<usize, String> {
+    node.room_signal(group, to, kind, data)
 }
 
 #[tauri::command]
@@ -355,13 +365,14 @@ fn main() {
             Event::Changed => drop(handle.emit("changed", ())),
             Event::Removed { peer } => notice::removed(&handle, &peer),
             Event::Call(c) => drop(handle.emit("call", c)),
+            Event::Room(r) => drop(handle.emit("room", r)),
             Event::Progress { peer, uid, me, done } => {
                 drop(handle.emit("progress", serde_json::json!({ "peer": peer, "uid": uid, "me": me, "done": done })))
             }
             Event::Typing { from, chat, on } => {
                 drop(handle.emit("typing", serde_json::json!({ "from": from, "chat": chat, "on": on })))
             }
-            Event::NewMessage { peer, name, text, remind, ping } => notice::message(&handle, peer, name, text, remind, ping),
+            Event::NewMessage { peer, name, text, urgent, remind, ping } => notice::message(&handle, notice::New { peer, name, text, urgent, ping }, remind),
         };
         let downloads = app.path().download_dir().unwrap_or_else(|_| dir.clone()).join("LAN Messenger");
         let node = tauri::async_runtime::block_on(Node::start(&dir, Ipv4Addr::UNSPECIFIED, true, downloads, notify))
@@ -425,9 +436,9 @@ fn main() {
             std::thread::spawn(move || call_window::shrink(&app));
         }
     })
-    .invoke_handler(tauri::generate_handler![snapshot, messages, send, create_group, add_members, remove_member, leave_group, mark_read, set_name, add_ip, set_main_pc, signal, calls, log_call, call_window::set_in_call, call_window::set_mini, call_window::set_look,
+    .invoke_handler(tauri::generate_handler![snapshot, messages, send, create_group, add_members, remove_member, leave_group, mark_read, set_name, add_ip, set_main_pc, signal, room_signal, calls, log_call, call_window::set_in_call, call_window::set_mini, call_window::set_look,
         screen::screens, screen::screen_thumb, screen::screen_frame,
-        set_notify, set_remind, set_search, notice::notices, notice::notice_open, notice::notice_close, files, send_files,
+        set_notify, set_remind, set_search, notice::notices, notice::notice_open, notice::notice_close, notice::notice_expire, files, send_files,
         preview::draft_files, set_auto_media, typing, set_share_song,
         edit_message, react, delete_message, delete_chat, forward, search_messages, announce, announces, screen::screenshot,
         rename_group, mute_group, set_group_photo, photo_ready, save_photo, preview::save_paste,

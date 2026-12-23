@@ -175,7 +175,7 @@ impl Node {
         if size <= crate::preview::AUTO_MAX && image_kind_of(path).is_some() {
             return self.send_photo(chat, path, re);
         }
-        self.send_group(chat, &name, re.and_then(|uid| self.quote(chat, uid)), Some((path, size)))
+        self.send_group(chat, &name, re.and_then(|uid| self.quote(chat, uid)), Some((path, size)), false)
     }
 
     /// Penerima meminta isi file mulai dari `offset`.

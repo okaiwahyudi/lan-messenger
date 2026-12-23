@@ -4,6 +4,7 @@ use crate::{
     groups::is_group,
     link::Wire,
     node::{Event, Node},
+    store::Quote,
 };
 use std::{collections::HashMap, sync::{Arc, Mutex}, time::{Duration, Instant}};
 use windows::Media::{
@@ -17,6 +18,8 @@ const PING_EVERY: Duration = Duration::from_secs(10);
 /// Sedikit lebih longgar di penerima, karena jaringan bisa tersendat.
 const PING_HEARD: Duration = Duration::from_secs(8);
 const MAX_SONG: usize = 120;
+/// Pengganti uid pada kutipan yang mengomentari lagu. Sama dengan SONG_UID di live.js.
+const SONG_UID: &str = "lagu";
 const LOOK_EVERY: Duration = Duration::from_secs(3);
 /// Judul video di browser bukan lagu, dan bisa bersifat pribadi.
 const BROWSERS: [&str; 9] = ["chrome", "msedge", "microsoftedge", "firefox", "308046b0af4a39cb", "opera", "brave", "vivaldi", "arc"];
@@ -103,6 +106,12 @@ impl Node {
 
     pub fn song(&self) -> String {
         self.live.song.lock().unwrap().clone()
+    }
+
+    /// Komentar pada lagu `peer`. Judulnya dari tampilan, karena lagunya bisa sudah berganti saat komentar dikirim.
+    pub fn song_quote(&self, peer: &str, song: &str) -> Option<Quote> {
+        let song = tidy(song);
+        (!song.is_empty()).then(|| Quote { uid: SONG_UID.into(), from: peer.into(), text: format!("♪ {song}") })
     }
 
     pub fn song_of(&self, id: &str) -> String {
@@ -224,6 +233,19 @@ mod tests {
         until("lagu berganti", || b.song_of(&a.id) == "Hujan").await;
         a.set_share_song("off").unwrap();
         until("dimatikan", || b.song_of(&a.id).is_empty()).await;
+    }
+
+    #[tokio::test]
+    async fn komentar_lagu_masuk_ke_chat() {
+        let (da, db) = (Dir::new(), Dir::new());
+        let (a, b) = (node(&da).await, node(&db).await);
+        a.dial(addr(&b), None).await.unwrap();
+        until("online", || a.online(&b.id) && b.online(&a.id)).await;
+        a.say(&b.id, "enak lagunya", a.song_quote(&b.id, "Senja · Arka"), false).unwrap();
+        until("komentar sampai", || b.messages(&a.id).unwrap().len() == 1).await;
+        let q = b.messages(&a.id).unwrap().remove(0).re.unwrap();
+        assert_eq!((q.uid.as_str(), &q.from, q.text.as_str()), (SONG_UID, &b.id, "♪ Senja · Arka"));
+        assert!(a.song_quote(&b.id, " ").is_none());
     }
 
     #[tokio::test]

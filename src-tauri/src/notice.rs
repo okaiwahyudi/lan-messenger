@@ -1,11 +1,14 @@
-//! Notifikasi pesan: kotak mencolok di pojok layar yang tetap ada sampai dibuka atau ditutup,
-//! dan pengingat yang membuka aplikasi jika pesan belum dibalas.
+//! Notifikasi pesan di pojok layar. Pesan biasa: kotak kecil yang menutup sendiri. Pesan penting dan PING: kotak
+//! mencolok yang tetap ada sampai dibuka atau ditutup, dan pengingat yang membuka aplikasi jika belum dibalas.
 
 use crate::{call_window::in_call, in_use, live::PING, node::Node};
 use serde::Serialize;
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
     time::{Duration, Instant},
 };
 use tauri::{
@@ -16,16 +19,35 @@ use tauri::{
 /// Harus sama dengan ukuran di notice.css.
 const WIDTH: f64 = 420.0;
 const CARD: f64 = 150.0;
+const SMALL_WIDTH: f64 = 312.0;
+const SMALL_CARD: f64 = 68.0;
+/// Untuk tiap ukuran.
 const MAX_CARDS: usize = 3;
+
+pub struct New {
+    pub peer: String,
+    pub name: String,
+    pub text: String,
+    pub urgent: bool,
+    pub ping: bool,
+}
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Notice {
+    /// Berganti setiap ada pesan baru, supaya hitungan menutupnya mulai lagi.
+    no: u64,
     peer: String,
     name: String,
     text: String,
     count: usize,
     ping: bool,
+    /// Tetap ada sampai ditekan.
+    big: bool,
+    /// Hash foto dan ID PC yang memilikinya.
+    photo: Option<(String, String)>,
 }
+
+static LAST: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Default)]
 pub struct Notices {
@@ -36,10 +58,19 @@ pub struct Notices {
     window: Mutex<()>,
 }
 
-fn merge(list: &mut Vec<Notice>, peer: String, name: String, text: String, ping: bool) {
-    let count = list.iter().position(|n| n.peer == peer).map_or(0, |i| list.remove(i).count) + 1;
-    list.insert(0, Notice { peer, name, text: text.chars().take(200).collect(), count, ping });
-    list.truncate(MAX_CARDS);
+/// Satu kotak per orang untuk tiap ukuran, supaya pesan biasa tidak menutupi pesan penting. Yang kecil di atas,
+/// jadi yang besar tidak bergeser saat yang kecil menutup.
+fn merge(list: &mut Vec<Notice>, new: New, photo: Option<(String, String)>) {
+    let big = new.urgent || new.ping;
+    let count = list.iter().position(|n| n.peer == new.peer && n.big == big).map_or(0, |i| list.remove(i).count) + 1;
+    let no = LAST.fetch_add(1, Ordering::Relaxed);
+    list.insert(0, Notice { no, peer: new.peer, name: new.name, text: new.text.chars().take(200).collect(), count, ping: new.ping, big, photo });
+    let mut have = [0; 2];
+    list.retain(|n| {
+        have[n.big as usize] += 1;
+        have[n.big as usize] <= MAX_CARDS
+    });
+    list.sort_by_key(|n| n.big);
 }
 
 /// Orang yang pesannya sudah terlalu lama belum dibalas. Tiap orang hanya diingatkan sekali.
@@ -55,8 +86,9 @@ fn state(app: &AppHandle) -> State<'_, Notices> {
 }
 
 /// Dipanggil untuk setiap pesan masuk.
-pub fn message(app: &AppHandle, peer: String, name: String, text: String, remind: bool, ping: bool) {
+pub fn message(app: &AppHandle, mut new: New, remind: bool) {
     let s = state(app);
+    let (peer, ping, big) = (new.peer.clone(), new.ping, new.urgent || new.ping);
     if remind {
         s.waiting.lock().unwrap().entry(peer.clone()).or_insert_with(Instant::now);
     }
@@ -69,12 +101,18 @@ pub fn message(app: &AppHandle, peer: String, name: String, text: String, remind
     if used {
         return;
     }
-    let _ = w.request_user_attention(Some(UserAttentionType::Critical));
-    let mode = app.try_state::<Arc<Node>>().map_or("full".into(), |n| n.notify_mode());
+    // Informational berkedip sebentar di taskbar, Critical sampai jendelanya dibuka.
+    let _ = w.request_user_attention(Some(if big { UserAttentionType::Critical } else { UserAttentionType::Informational }));
+    let node = app.try_state::<Arc<Node>>();
+    let mode = node.as_ref().map_or("full".into(), |n| n.notify_mode());
     if mode == "off" {
         return;
     }
-    merge(&mut s.list.lock().unwrap(), peer, name, if mode == "full" { text } else if ping { PING.into() } else { "Pesan baru".into() }, ping);
+    if mode != "full" {
+        new.text = if ping { PING.into() } else if new.urgent { "Pesan penting".into() } else { "Pesan baru".into() };
+    }
+    let photo = node.and_then(|n| n.face(&peer));
+    merge(&mut s.list.lock().unwrap(), new, photo);
     let app = app.clone();
     std::thread::spawn(move || {
         if let Err(e) = show(&app) {
@@ -96,7 +134,7 @@ pub fn seen(app: &AppHandle, peer: &str) {
 
 /// Pesannya dihapus pengirim: isinya tidak boleh tetap terbaca di kotak notifikasi.
 pub fn removed(app: &AppHandle, peer: &str) {
-    if let Some(n) = state(app).list.lock().unwrap().iter_mut().find(|n| n.peer == peer) {
+    for n in state(app).list.lock().unwrap().iter_mut().filter(|n| n.peer == peer) {
         (n.text, n.ping) = (crate::changes::GONE.into(), false);
     }
     let _ = app.emit_to("notice", "notice", false);
@@ -111,9 +149,9 @@ pub fn replied(app: &AppHandle, peer: &str) {
 fn show(app: &AppHandle) -> tauri::Result<()> {
     let s = state(app);
     let _one = s.window.lock().unwrap();
-    let cards = s.list.lock().unwrap().len();
+    let (width, height) = area(&s.list.lock().unwrap());
     let old = app.get_webview_window("notice");
-    if cards == 0 {
+    if height == 0.0 {
         return old.map_or(Ok(()), |w| w.hide());
     }
     let w = match old {
@@ -122,7 +160,7 @@ fn show(app: &AppHandle) -> tauri::Result<()> {
     };
     if let Some(m) = w.primary_monitor()? {
         let (area, scale) = (m.work_area(), m.scale_factor());
-        let size = LogicalSize::new(WIDTH, CARD * cards as f64);
+        let size = LogicalSize::new(width, height);
         let px = size.to_physical::<i32>(scale);
         w.set_size(size)?;
         w.set_position(PhysicalPosition::new(
@@ -131,6 +169,12 @@ fn show(app: &AppHandle) -> tauri::Result<()> {
         ))?;
     }
     w.show()
+}
+
+/// Tidak lebih besar dari isinya: bagian yang bening tetap menghalangi klik ke program di bawahnya.
+fn area(list: &[Notice]) -> (f64, f64) {
+    let big = list.iter().filter(|n| n.big).count();
+    (if big > 0 { WIDTH } else { SMALL_WIDTH }, big as f64 * CARD + (list.len() - big) as f64 * SMALL_CARD)
 }
 
 fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
@@ -198,6 +242,18 @@ pub fn notice_close(app: AppHandle, peer: &str) {
     seen(&app, peer);
 }
 
+/// Waktu kotak kecilnya habis. Tidak berlaku jika sementara itu ada pesan baru.
+#[tauri::command]
+pub fn notice_expire(app: AppHandle, no: u64) {
+    let s = state(&app);
+    s.list.lock().unwrap().retain(|n| n.big || n.no != no);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let _ = show(&app);
+        let _ = app.emit_to("notice", "notice", false);
+    });
+}
+
 #[tauri::command]
 pub fn notice_open(app: AppHandle, peer: &str) {
     seen(&app, peer);
@@ -209,11 +265,27 @@ pub fn notice_open(app: AppHandle, peer: &str) {
 mod tests {
     use super::*;
 
+    fn new(p: &str, t: &str, urgent: bool, ping: bool) -> New {
+        New { peer: p.into(), name: p.to_uppercase(), text: t.into(), urgent, ping }
+    }
+
+    #[test]
+    fn pesan_penting_tidak_tertutup_pesan_biasa() {
+        let mut l = vec![];
+        for (p, t, urgent, ping) in [("a", "penting", true, false), ("a", "biasa", false, false), ("b", "PING", false, true), ("c", "1", false, false), ("d", "2", false, false), ("e", "3", false, false)] {
+            merge(&mut l, new(p, t, urgent, ping), None);
+        }
+        let got: Vec<_> = l.iter().map(|n| (n.text.as_str(), n.big)).collect();
+        assert_eq!(got, [("3", false), ("2", false), ("1", false), ("PING", true), ("penting", true)]);
+        assert_eq!(area(&l), (WIDTH, 3.0 * SMALL_CARD + 2.0 * CARD));
+        assert_eq!(area(&l[..1]), (SMALL_WIDTH, SMALL_CARD));
+    }
+
     #[test]
     fn pesan_digabung_per_orang() {
         let mut l = vec![];
         for (p, t) in [("a", "1"), ("b", "2"), ("a", "3"), ("c", "4"), ("d", "5")] {
-            merge(&mut l, p.into(), p.to_uppercase(), t.into(), false);
+            merge(&mut l, new(p, t, false, false), None);
         }
         let got: Vec<_> = l.iter().map(|n| (n.peer.as_str(), n.text.as_str(), n.count)).collect();
         assert_eq!(got, [("d", "5", 1), ("c", "4", 1), ("a", "3", 2)]);

@@ -40,8 +40,15 @@ beberapa jendela di satu PC. Chat grup juga selesai dan lulus uji yang sama. Bel
 - `src-tauri/src/live.rs` + `ui/live.js`: "sedang mengetik" dan lagu yang sedang didengar (dari kontrol media
   Windows). Tidak disimpan, tidak diulang; versi lama mengabaikannya.
 - `src-tauri/src/link.rs`: enkripsi Noise XX. ID PC = kunci publiknya.
-- `src-tauri/src/notice.rs` + `ui/notice.*`: kotak notifikasi kuning, dan pengingat yang membuka
-  aplikasi jika pesan belum dibalas (bawaan 15 menit). Bunyi ada di `ui/sounds/`.
+- `src-tauri/src/rooms.rs` + `ui/rooms.js`: telepon dan video call grup, paling banyak 8 orang, tiap pasangan menyambung
+  langsung. Satu grup punya paling banyak satu panggilan. Yang ikut mengabarkan diri tiap 4 detik (`here`) ke semua
+  anggota, jadi yang lain bisa Gabung; tanpa kabar 15 detik dianggap keluar. Yang ID-nya lebih kecil yang menawarkan.
+  Memakai objek `call` dan tombol yang sama dengan `call.js`. Jenis baru harus lewat `Wire::Room`: jenis asing di
+  `Wire::Call` membuat versi lama memutus koneksi.
+- Pesan penting: `urgent` di `Msg`/`GroupMsg`. Komentar lagu: kutipan biasa dengan uid `lagu`.
+- `src-tauri/src/notice.rs` + `ui/notice.*`: pesan biasa muncul di kotak kecil yang menutup sendiri setelah 3 detik;
+  pesan penting dan PING di kotak besar yang harus ditutup. Hanya keduanya yang memicu pengingat yang membuka
+  aplikasi jika belum dibalas (bawaan 15 menit). Bunyi ada di `ui/sounds/`.
 - `src-tauri/src/call_window.rs`: jendela kecil di atas program lain dan tombol pintas selama panggilan. Bentuknya
   (`Look`: kartu panggilan masuk, video kecil, atau bar) dipilih `lookOf` di `call.js`.
 - `src-tauri/src/screen.rs`: mengambil gambar layar (GDI) untuk Bagikan layar. `getDisplayMedia`
@@ -73,6 +80,7 @@ beberapa jendela di satu PC. Chat grup juga selesai dan lulus uji yang sama. Bel
 ## Keputusan
 - Teknologi: Rust + Tauri, memakai tampilan di `ui/`. Panggilan lewat WebRTC di WebView2.
 - Butuh Rust (MSVC) dan Visual Studio Build Tools (C++) di tiap PC pengembangan.
+- Telepon grup tidak pernah dijawab otomatis, juga dari PC utama. Tombol Gabung tidak menyalakan kamera.
 - Auto answer: PC penerima memilih satu PC utama (disimpan sebagai kunci publik, bukan
   nama). Rust yang menentukan `auto`. Mikrofon penerima mati sampai menekan "Bicara";
   kamera tidak boleh pernah menyala otomatis. Jangan longgarkan aturan ini.
@@ -107,7 +115,7 @@ beberapa jendela di satu PC. Chat grup juga selesai dan lulus uji yang sama. Bel
 4. Video call, berbagi layar, notifikasi (selesai)
 5. Setup dan tombol Update (selesai)
 6. Chat grup, teks saja (selesai)
-7. File selain foto dan panggilan grup
+7. File di grup dan panggilan grup (selesai)
 
 ## Kebiasaan
 `git pull` sebelum mulai, `git push` sebelum selesai.

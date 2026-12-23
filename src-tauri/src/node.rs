@@ -67,11 +67,13 @@ const REDIAL: Duration = Duration::from_secs(5);
 pub enum Event {
     /// Ada data yang berubah. Tampilan perlu mengambil ulang.
     Changed,
-    /// `peer` boleh orang atau grup. `remind`: diingatkan jika terlalu lama belum dibalas. `ping`: getarkan layar.
-    NewMessage { peer: String, name: String, text: String, remind: bool, ping: bool },
+    /// `peer` boleh orang atau grup. `urgent`: ditandai penting oleh pengirimnya. `remind`: diingatkan jika
+    /// terlalu lama belum dibalas. `ping`: getarkan layar.
+    NewMessage { peer: String, name: String, text: String, urgent: bool, remind: bool, ping: bool },
     /// Pesan masuk di percakapan ini dihapus pengirimnya.
     Removed { peer: String },
     Call(CallSignal),
+    Room(crate::rooms::RoomSignal),
     Progress { peer: String, uid: String, me: bool, done: u64 },
     /// `chat`: percakapan tempatnya tampil, orang atau grup.
     Typing { from: String, chat: String, on: bool },
@@ -88,7 +90,7 @@ pub struct CallSignal {
 }
 
 const CALL_KINDS: [&str; 7] = ["offer", "answer", "reject", "busy", "end", "mic", "video"];
-const MAX_SDP: usize = 30_000;
+pub(crate) const MAX_SDP: usize = 30_000;
 
 struct Conn {
     no: u64,
@@ -662,12 +664,13 @@ impl Node {
                 // Pada perkenalan pertama koneksinya belum terdaftar. Yang diulang oleh lawan yang berhasil.
                 self.want(from, &photo, MAX_PHOTO);
             }
-            Wire::Msg { uid, text, ts, re } => {
+            Wire::Msg { uid, text, ts, re, urgent } => {
                 if uid.len() > 64 || text.chars().count() > MAX_TEXT {
                     return Err("pesan tidak sah".into());
                 }
                 let mut m = Message::new(uid.clone(), false, text.clone(), ts.min(now()), "new");
                 m.re = re.and_then(|q| self.check_quote(from, q));
+                m.urgent = urgent;
                 let fresh = self.store.add_message(from, &m)?;
                 let _ = link.tx.send(Wire::Ack { uid });
                 if fresh {
@@ -677,7 +680,7 @@ impl Node {
                     if self.auto_media() {
                         self.want_photo(from, &text);
                     }
-                    self.new_message(from, text);
+                    self.new_message(from, text, urgent);
                 }
             }
             Wire::File { uid, name, size, ts } => {
@@ -686,7 +689,7 @@ impl Node {
                 if fresh {
                     let name = crate::files::safe_name(&name);
                     self.auto_accept(from, from, &uid, &name, size);
-                    self.new_message(from, crate::files::sending(&name));
+                    self.new_message(from, crate::files::sending(&name), false);
                 }
             }
             Wire::Want { hash } => {
@@ -699,6 +702,10 @@ impl Node {
             }
             Wire::Typing { group, on } => {
                 self.on_typing(from, group, on);
+                return Ok(());
+            }
+            Wire::Room { group, kind, data } => {
+                self.on_room(from, group, kind, data);
                 return Ok(());
             }
             Wire::Song { text } => self.on_song(from, &text),
@@ -722,7 +729,7 @@ impl Node {
                 self.flush_groups(from);
                 return Ok(());
             }
-            Wire::GroupMsg { group, uid, text, ts, re, file } => self.on_group_msg(from, group, uid, text, ts, re, file, link)?,
+            Wire::GroupMsg { group, uid, text, ts, re, file, urgent } => self.on_group_msg(from, group, uid, text, ts, re, file, urgent, link)?,
             Wire::Change { id, group, uid, kind, text } => self.on_change(from, Change { id, group, uid, kind, text }, link)?,
             Wire::ChangeGot { id } => {
                 self.store.change_got(from, &id)?;
@@ -760,7 +767,7 @@ impl Node {
         for m in self.store.waiting(id).unwrap_or_default() {
             self.post(id, match m.file {
                 Some(f) => Wire::File { uid: m.uid, name: m.text, size: f.size, ts: m.ts },
-                None => Wire::Msg { uid: m.uid, text: m.text, ts: m.ts, re: m.re },
+                None => Wire::Msg { uid: m.uid, text: m.text, ts: m.ts, re: m.re, urgent: m.urgent },
             });
         }
         self.send_receipts(id);
@@ -801,10 +808,10 @@ impl Node {
         (self.notify)(Event::Changed);
     }
 
-    fn new_message(&self, from: &str, text: String) {
+    fn new_message(&self, from: &str, text: String, urgent: bool) {
         let name = self.store.contact_name(from).ok().flatten().unwrap_or_default();
         let ping = self.on_ping(from, from, &text);
-        (self.notify)(Event::NewMessage { peer: from.into(), name, text: preview(&text).into(), remind: true, ping });
+        (self.notify)(Event::NewMessage { peer: from.into(), name, text: preview(&text).into(), urgent, remind: urgent || ping, ping });
     }
 
     pub fn notify_mode(&self) -> String {
@@ -963,23 +970,26 @@ impl Node {
 
     /// `re`: uid pesan yang dibalas.
     pub fn reply(&self, peer: &str, text: &str, re: Option<&str>) -> Result<(), String> {
+        self.say(peer, text, re.and_then(|uid| self.quote(peer, uid)), false)
+    }
+
+    pub fn say(&self, peer: &str, text: &str, re: Option<Quote>, urgent: bool) -> Result<(), String> {
         let text = text.trim();
         if text.is_empty() || text.chars().count() > MAX_TEXT {
             return Err(format!("Pesan harus 1 sampai {MAX_TEXT} karakter."));
         }
-        let re = re.and_then(|uid| self.quote(peer, uid));
         if is_group(peer) {
             self.may_ping(peer, text)?;
-            return self.send_group(peer, text, re, None);
+            return self.send_group(peer, text, re, None, urgent);
         }
         if !self.store.has_contact(peer).map_err(|e| e.to_string())? {
             return Err("Kontak tidak ditemukan.".into());
         }
         self.may_ping(peer, text)?;
         let mut m = Message::new(uuid::Uuid::new_v4().to_string(), true, text.into(), now(), "wait");
-        m.re = re;
+        (m.re, m.urgent) = (re, urgent);
         self.store.add_message(peer, &m).map_err(|e| e.to_string())?;
-        self.post(peer, Wire::Msg { uid: m.uid, text: m.text, ts: m.ts, re: m.re });
+        self.post(peer, Wire::Msg { uid: m.uid, text: m.text, ts: m.ts, re: m.re, urgent });
         (self.notify)(Event::Changed);
         Ok(())
     }

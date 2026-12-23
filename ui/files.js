@@ -16,13 +16,13 @@ function fileText(f, online) {
   return {
     offer: f.me ? (online ? 'Menunggu diterima' : 'Menunggu online') : mediaKind(f.name) && f.size > AUTO_MAX ? 'Lebih dari 25 MB, perlu disetujui' : 'Ingin mengirim file ini',
     active: f.me ? 'Mengirim' : 'Menerima',
-    paused: wait, done: f.me ? 'Terkirim' : 'Tersimpan', declined: 'Ditolak', cancelled: 'Dibatalkan', failed: 'Gagal. Minta dikirim ulang',
+    paused: wait, shared: 'Dikirim ke grup', done: f.me ? 'Terkirim' : 'Tersimpan', declined: 'Ditolak', cancelled: 'Dibatalkan', failed: 'Gagal. Minta dikirim ulang',
   }[f.state];
 }
 
 // f: { peer, uid, me, name, size, state }
 function fileHtml(f) {
-  const online = person(f.peer)?.online;
+  const online = f.from ? isOnline(f.from) : group(f.peer) ? true : person(f.peer)?.online;
   const done = progress[fileKey(f.peer, f.uid, f.me)] ?? 0;
   const live = f.state === 'active' || (f.state === 'paused' && done);
   const btn = (act, label, quiet = true) =>
@@ -58,7 +58,7 @@ async function loadFiles() {
   const list = (await invoke('files')).filter((f) => fileFilter === 'all' || f.me === (fileFilter === 'out'));
   if (state.page !== 'files') return;
   $('#files').innerHTML = list.map((f) => `<li class="row file-row">${fileHtml(f)}
-    <time>${f.me ? 'ke' : 'dari'} ${esc(person(f.peer)?.name ?? 'Tidak dikenal')}<br>${day(f.ts)}, ${hour(f.ts)}</time></li>`).join('')
+    <time>${f.me ? 'ke' : 'dari'} ${esc(chatWith(f.peer)?.name ?? 'Tidak dikenal')}<br>${day(f.ts)}, ${hour(f.ts)}</time></li>`).join('')
     || '<p class="none">Belum ada file di sini. Kirim file dari percakapan lewat ikon klip, atau seret ke jendela chat.</p>';
 }
 
@@ -81,7 +81,6 @@ const FILE_ACTIONS = {
 function onDrop(paths) {
   if (!paths?.length) return;
   if (state.page !== 'chat' || !state.chat) return toast('Buka percakapan dulu, lalu seret filenya ke sana.');
-  if (group(state.chat)) return toast('Kirim file ke grup belum bisa. Kirim lewat chat orangnya.');
   const peer = state.chat;
   invoke('draft_files', { paths }).then((list) => offerFiles(peer, list)).catch(toast);
 }

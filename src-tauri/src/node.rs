@@ -9,7 +9,7 @@ use crate::{
     link::{self, handshake, Out, Res, Wire},
     live::Live,
     media::{gif_of, is_hash, preview, Media, MAX_GIF, MAX_PHOTO},
-    store::{Call, Contact, FileRec, Group, Member, Message, Store},
+    store::{Call, Change, Contact, FileRec, Group, Member, Message, Quote, Store},
     upstream,
 };
 use serde::{Deserialize, Serialize};
@@ -45,6 +45,7 @@ fn tcp_port() -> u16 {
 }
 pub const MAX_TEXT: usize = 4000;
 const MAX_NAME: usize = 40;
+const MAX_QUOTE: usize = 200;
 
 const BEACON_EVERY: Duration = Duration::from_secs(3);
 /// Jeda bertanya ke jaringan di atas router sendiri.
@@ -66,8 +67,10 @@ const REDIAL: Duration = Duration::from_secs(5);
 pub enum Event {
     /// Ada data yang berubah. Tampilan perlu mengambil ulang.
     Changed,
-    /// `peer` boleh orang atau grup. `remind`: diingatkan jika terlalu lama belum dibalas.
-    NewMessage { peer: String, name: String, text: String, remind: bool },
+    /// `peer` boleh orang atau grup. `remind`: diingatkan jika terlalu lama belum dibalas. `ping`: getarkan layar.
+    NewMessage { peer: String, name: String, text: String, remind: bool, ping: bool },
+    /// Pesan masuk di percakapan ini dihapus pengirimnya.
+    Removed { peer: String },
     Call(CallSignal),
     Progress { peer: String, uid: String, me: bool, done: u64 },
     /// `chat`: percakapan tempatnya tampil, orang atau grup.
@@ -96,7 +99,7 @@ struct Conn {
 
 /// Koneksi yang sedang membawa sebuah pesan masuk.
 pub(crate) struct Link {
-    no: u64,
+    pub(crate) no: u64,
     ip: IpAddr,
     tx: mpsc::UnboundedSender<Wire>,
     /// Jalur lambat untuk isi file. Chat dan sinyal telepon selalu didahulukan.
@@ -189,6 +192,8 @@ pub struct Node {
     pub(crate) budget: crate::preview::Budget,
     pub(crate) live: Live,
     pub(crate) downloads: PathBuf,
+    /// Tempat gambar yang ditempel ke chat.
+    pub(crate) pastes: PathBuf,
     /// Hanya satu perubahan grup pada satu waktu.
     pub(crate) groups: Mutex<()>,
     conns: Mutex<HashMap<String, Vec<Conn>>>,
@@ -259,6 +264,7 @@ impl Node {
             budget: Default::default(),
             live: Default::default(),
             downloads,
+            pastes: dir.join("tempel"),
             groups: Default::default(),
             conns: Default::default(),
             dialed: Default::default(),
@@ -656,16 +662,20 @@ impl Node {
                 // Pada perkenalan pertama koneksinya belum terdaftar. Yang diulang oleh lawan yang berhasil.
                 self.want(from, &photo, MAX_PHOTO);
             }
-            Wire::Msg { uid, text, ts } => {
+            Wire::Msg { uid, text, ts, re } => {
                 if uid.len() > 64 || text.chars().count() > MAX_TEXT {
                     return Err("pesan tidak sah".into());
                 }
-                let m = Message::new(uid.clone(), false, text.clone(), ts.min(now()), "new");
+                let mut m = Message::new(uid.clone(), false, text.clone(), ts.min(now()), "new");
+                m.re = re.and_then(|q| self.check_quote(from, q));
                 let fresh = self.store.add_message(from, &m)?;
                 let _ = link.tx.send(Wire::Ack { uid });
                 if fresh {
                     if let Some(hash) = gif_of(&text) {
                         self.want(from, hash, MAX_GIF);
+                    }
+                    if self.auto_media() {
+                        self.want_photo(from, &text);
                     }
                     self.new_message(from, text);
                 }
@@ -675,12 +685,8 @@ impl Node {
                 let _ = link.tx.send(Wire::Ack { uid: uid.clone() });
                 if fresh {
                     let name = crate::files::safe_name(&name);
-                    self.auto_accept(from, &uid, &name, size);
-                    self.new_message(from, match crate::preview::kind(&name) {
-                        Some(("image", _)) => "Mengirim foto".into(),
-                        Some(_) => "Mengirim video".into(),
-                        None => format!("Mengirim file: {name}"),
-                    });
+                    self.auto_accept(from, from, &uid, &name, size);
+                    self.new_message(from, crate::files::sending(&name));
                 }
             }
             Wire::Want { hash } => {
@@ -716,7 +722,13 @@ impl Node {
                 self.flush_groups(from);
                 return Ok(());
             }
-            Wire::GroupMsg { group, uid, text, ts } => self.on_group_msg(from, group, uid, text, ts, link)?,
+            Wire::GroupMsg { group, uid, text, ts, re, file } => self.on_group_msg(from, group, uid, text, ts, re, file, link)?,
+            Wire::Change { id, group, uid, kind, text } => self.on_change(from, Change { id, group, uid, kind, text }, link)?,
+            Wire::ChangeGot { id } => {
+                self.store.change_got(from, &id)?;
+                return Ok(());
+            }
+            Wire::GroupPhoto { group, photo } => self.on_group_photo(from, &group, &photo)?,
             Wire::GroupGot { group, uid } => self.store.group_got(&group, &uid, from)?,
             Wire::GroupRead { group, uid } => self.store.group_read(&group, &uid, from)?,
         }
@@ -748,12 +760,13 @@ impl Node {
         for m in self.store.waiting(id).unwrap_or_default() {
             self.post(id, match m.file {
                 Some(f) => Wire::File { uid: m.uid, name: m.text, size: f.size, ts: m.ts },
-                None => Wire::Msg { uid: m.uid, text: m.text, ts: m.ts },
+                None => Wire::Msg { uid: m.uid, text: m.text, ts: m.ts, re: m.re },
             });
         }
         self.send_receipts(id);
         self.resume_files(id);
         self.flush_groups(id);
+        self.missing_photos(id);
     }
 
     fn send_receipts(&self, id: &str) {
@@ -790,7 +803,8 @@ impl Node {
 
     fn new_message(&self, from: &str, text: String) {
         let name = self.store.contact_name(from).ok().flatten().unwrap_or_default();
-        (self.notify)(Event::NewMessage { peer: from.into(), name, text: preview(&text).into(), remind: true });
+        let ping = self.on_ping(from, from, &text);
+        (self.notify)(Event::NewMessage { peer: from.into(), name, text: preview(&text).into(), remind: true, ping });
     }
 
     pub fn notify_mode(&self) -> String {
@@ -894,14 +908,23 @@ impl Node {
             p.online = self.online(&p.id);
             p.song = self.song_of(&p.id);
         }
-        let groups = self.store.groups().map_err(|e| e.to_string())?;
+        let mut groups = self.store.groups().map_err(|e| e.to_string())?;
+        for g in &mut groups {
+            g.photo = self.group_photo(&g.id).unwrap_or_default();
+            g.muted = self.muted(&g.id);
+        }
         let ip = local_ip();
         self.shown_ip.lock().unwrap().clone_from(&ip);
         Ok(Snapshot { me: Me { id: self.id.clone(), name: self.name(), pc: env("COMPUTERNAME"), ip, main_pc: self.main_pc(), folder: self.folder().to_string_lossy().into(), notify: self.notify_mode(), remind: self.remind(), search: self.search_on(), photo: self.photo(), auto_media: self.auto_media(), share_song: self.share_song(), song: self.song() }, people, groups })
     }
 
+    #[cfg(test)]
     pub fn messages(&self, peer: &str) -> Result<Vec<Message>, String> {
-        let mut list = self.store.messages(peer).map_err(|e| e.to_string())?;
+        self.messages_upto(peer, None)
+    }
+
+    pub fn messages_upto(&self, peer: &str, upto: Option<&str>) -> Result<Vec<Message>, String> {
+        let mut list = self.store.messages(peer, upto).map_err(|e| e.to_string())?;
         if is_group(peer) {
             let mut tallies = self.store.tallies(peer).map_err(|e| e.to_string())?;
             for m in list.iter_mut().filter(|m| m.me && m.status != "note") {
@@ -911,20 +934,52 @@ impl Node {
         Ok(list)
     }
 
+    #[cfg(test)]
     pub fn send(&self, peer: &str, text: &str) -> Result<(), String> {
+        self.reply(peer, text, None)
+    }
+
+    /// Kutipan dari pesan yang ada di PC ini.
+    pub(crate) fn quote(&self, chat: &str, uid: &str) -> Option<Quote> {
+        let m = self.store.message(chat, uid).ok()??;
+        let from = if m.me { self.id.clone() } else if m.sender.is_empty() { chat.into() } else { m.sender };
+        let text = if m.file.is_some() { crate::files::label(&m.text) } else { crate::media::short(&m.text).into() };
+        Some(Quote { uid: m.uid, from, text: text.chars().take(MAX_QUOTE).collect() })
+    }
+
+    /// Kutipan dari PC lain. Jika pesan aslinya ada di sini, isinya diambil dari sini supaya tidak bisa dipalsukan.
+    pub(crate) fn check_quote(&self, chat: &str, q: Quote) -> Option<Quote> {
+        if q.uid.len() > 64 || !is_hash(&q.from) {
+            return None;
+        }
+        if self.store.is_gone(chat, &q.uid).unwrap_or(false) {
+            return Some(Quote { text: crate::changes::GONE.into(), ..q });
+        }
+        self.quote(chat, &q.uid).or_else(|| {
+            let text = q.text.chars().filter(|c| !c.is_control() || *c == '\n').take(MAX_QUOTE).collect();
+            Some(Quote { text, ..q })
+        })
+    }
+
+    /// `re`: uid pesan yang dibalas.
+    pub fn reply(&self, peer: &str, text: &str, re: Option<&str>) -> Result<(), String> {
         let text = text.trim();
         if text.is_empty() || text.chars().count() > MAX_TEXT {
             return Err(format!("Pesan harus 1 sampai {MAX_TEXT} karakter."));
         }
+        let re = re.and_then(|uid| self.quote(peer, uid));
         if is_group(peer) {
-            return self.send_group(peer, text);
+            self.may_ping(peer, text)?;
+            return self.send_group(peer, text, re, None);
         }
         if !self.store.has_contact(peer).map_err(|e| e.to_string())? {
             return Err("Kontak tidak ditemukan.".into());
         }
-        let m = Message::new(uuid::Uuid::new_v4().to_string(), true, text.into(), now(), "wait");
+        self.may_ping(peer, text)?;
+        let mut m = Message::new(uuid::Uuid::new_v4().to_string(), true, text.into(), now(), "wait");
+        m.re = re;
         self.store.add_message(peer, &m).map_err(|e| e.to_string())?;
-        self.post(peer, Wire::Msg { uid: m.uid, text: m.text, ts: m.ts });
+        self.post(peer, Wire::Msg { uid: m.uid, text: m.text, ts: m.ts, re: m.re });
         (self.notify)(Event::Changed);
         Ok(())
     }

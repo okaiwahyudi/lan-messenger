@@ -6,6 +6,8 @@
 //! Status: offer, active, paused, done, declined, cancelled, failed.
 
 use crate::{
+    groups::is_group,
+    media::image_kind_of,
     link::{Out, Res, Wire},
     node::{now, Event, Link, Node},
     store::{FileRec, Message},
@@ -28,6 +30,8 @@ const SHOW_EVERY: Duration = Duration::from_millis(150);
 type Key = (String, String);
 
 struct Incoming {
+    /// Percakapan tempat file ini ditawarkan: pengirimnya, atau grup.
+    chat: String,
     file: File,
     done: u64,
     size: u64,
@@ -51,10 +55,39 @@ impl Transfers {
         }
         stop
     }
+
+    /// Menghentikan pengiriman file ini ke semua orang.
+    pub(crate) fn stop_all(&self, uid: &str) {
+        self.outgoing.lock().unwrap().retain(|k, stop| {
+            stop.store(k.1 == uid, Ordering::Relaxed);
+            k.1 != uid
+        });
+    }
 }
 
 fn key(peer: &str, uid: &str) -> Key {
     (peer.into(), uid.into())
+}
+
+/// Rekaman diberi nama ini oleh voice.js.
+fn is_voice(name: &str) -> bool {
+    name.starts_with("Pesan suara ") && name.ends_with(".webm")
+}
+
+/// Sebutan file untuk kutipan dan notifikasi.
+pub fn label(name: &str) -> String {
+    match crate::preview::kind(name) {
+        _ if is_voice(name) => "Pesan suara".into(),
+        Some(("image", _)) => "Foto".into(),
+        Some(_) => "Video".into(),
+        None => format!("File: {name}"),
+    }
+}
+
+/// "Mengirim foto", "Mengirim file: a.pdf", dan seterusnya.
+pub fn sending(name: &str) -> String {
+    let l = label(name);
+    format!("Mengirim {}{}", l[..1].to_lowercase(), &l[1..])
 }
 
 /// Nama dari PC lain tidak boleh menentukan folder atau menipu ekstensi.
@@ -80,7 +113,7 @@ pub fn safe_name(name: &str) -> String {
 }
 
 /// Nama yang belum dipakai: "a.pdf", "a (1).pdf", dan seterusnya.
-fn free_path(dir: &Path, name: &str) -> PathBuf {
+pub(crate) fn free_path(dir: &Path, name: &str) -> PathBuf {
     let (stem, ext) = match name.rsplit_once('.') {
         Some((s, e)) if !s.is_empty() => (s, format!(".{e}")),
         _ => (name, String::new()),
@@ -89,6 +122,16 @@ fn free_path(dir: &Path, name: &str) -> PathBuf {
         .map(|n| dir.join(if n == 0 { name.to_string() } else { format!("{stem} ({n}){ext}") }))
         .find(|p| !p.exists())
         .unwrap()
+}
+
+/// Nama yang aman dan ukurannya, atau alasan kenapa tidak bisa dikirim.
+fn readable(path: &Path) -> Result<(String, u64), String> {
+    let name = safe_name(&path.file_name().unwrap_or_default().to_string_lossy());
+    let meta = fs::metadata(path).map_err(|_| format!("{name} tidak bisa dibaca."))?;
+    if !meta.is_file() {
+        return Err(format!("{name} adalah folder. Jadikan ZIP dulu, lalu kirim."));
+    }
+    Ok((name, meta.len()))
 }
 
 fn hash_file(path: &Path) -> io::Result<String> {
@@ -114,39 +157,56 @@ impl Node {
         if !self.store.has_contact(peer).map_err(|e| e.to_string())? {
             return Err("Kontak tidak ditemukan.".into());
         }
-        let name = safe_name(&path.file_name().unwrap_or_default().to_string_lossy());
-        let meta = fs::metadata(path).map_err(|_| format!("{name} tidak bisa dibaca."))?;
-        if !meta.is_file() {
-            return Err(format!("{name} adalah folder. Jadikan ZIP dulu, lalu kirim."));
-        }
+        let (name, size) = readable(path)?;
         let m = Message::new(Uuid::new_v4().to_string(), true, name.clone(), now(), "wait");
-        let file = FileRec::new(peer, true, &m.uid, &name, meta.len(), &path.to_string_lossy());
+        let file = FileRec::new(peer, true, &m.uid, &name, size, &path.to_string_lossy());
         self.store.add_file(&m, &file).map_err(|e| e.to_string())?;
         self.post(peer, Wire::File { uid: m.uid, name, size: file.size, ts: m.ts });
         (self.notify)(Event::Changed);
         Ok(())
     }
 
+    /// Mengirim file ke orang atau grup. Di grup, foto sampai 25 MB langsung tampil dan disimpan di folder media.
+    pub fn send_path(&self, chat: &str, path: &Path, re: Option<&str>) -> Result<(), String> {
+        if !is_group(chat) {
+            return self.send_file(chat, path);
+        }
+        let (name, size) = readable(path)?;
+        if size <= crate::preview::AUTO_MAX && image_kind_of(path).is_some() {
+            return self.send_photo(chat, path, re);
+        }
+        self.send_group(chat, &name, re.and_then(|uid| self.quote(chat, uid)), Some((path, size)))
+    }
+
     /// Penerima meminta isi file mulai dari `offset`.
     pub(crate) fn on_get(self: &Arc<Self>, from: &str, uid: String, offset: u64, link: &Link) -> Res<()> {
-        let Some(f) = self.store.file(from, true, &uid)? else { return Ok(()) };
-        if !f.open() {
+        let f = match self.store.file(from, true, &uid)? {
+            Some(f) => f,
+            // File grup: siapa pun yang masih anggota boleh mengambilnya.
+            None => match self.store.shared_file(&uid)? {
+                Some(f) if self.store.group(&f.peer)?.is_some_and(|g| g.state == "in" && g.has(from)) => f,
+                _ => return Ok(()),
+            },
+        };
+        if !f.open() && !f.shared() {
             // Sudah dibatalkan saat penerima sedang offline.
             self.tell(&f);
             return Ok(());
         }
         let stop = self.transfers.only(from, &uid);
         self.store.set_state(from, true, &uid, "active")?;
-        let (me, bulk) = (self.clone(), link.bulk.clone());
+        let (me, bulk, from) = (self.clone(), link.bulk.clone(), from.to_string());
         tokio::task::spawn_blocking(move || {
             let result = me.pump(&f, offset, &bulk, &stop);
             let mut out = me.transfers.outgoing.lock().unwrap();
-            let k = key(&f.peer, &f.uid);
+            let k = key(&from, &f.uid);
             if out.get(&k).is_some_and(|s| Arc::ptr_eq(s, &stop)) {
                 out.remove(&k);
             }
             drop(out);
-            if result.is_err() {
+            if result.is_err() && f.shared() {
+                me.post(&from, Wire::Stop { uid: f.uid, reason: "failed".into(), sender: true });
+            } else if result.is_err() {
                 me.close_file(&f.peer, true, &f.uid, "failed");
             }
         });
@@ -162,7 +222,9 @@ impl Node {
         io::copy(&mut (&mut file).take(offset), &mut hash)?;
         let uid = Uuid::parse_str(&f.uid).map_err(io::Error::other)?;
         let (mut done, mut shown) = (offset, Instant::now());
-        self.progress(&f.peer, &f.uid, true, done);
+        // File grup dikirim ke beberapa orang sekaligus, jadi tidak punya satu angka kemajuan.
+        let show = |done| if !f.shared() { self.progress(&f.peer, &f.uid, true, done) };
+        show(done);
         while done < f.size {
             let mut data = vec![0; CHUNK.min((f.size - done) as usize)];
             file.read_exact(&mut data)?;
@@ -174,7 +236,7 @@ impl Node {
             done += n;
             if shown.elapsed() > SHOW_EVERY || done == f.size {
                 shown = Instant::now();
-                self.progress(&f.peer, &f.uid, true, done);
+                show(done);
             }
         }
         let sum = Wire::Sum { uid: f.uid.clone(), hash: hash.finalize().to_hex().to_string() };
@@ -217,6 +279,11 @@ impl Node {
         Ok(())
     }
 
+    /// PC yang mengirim atau menerima file di percakapan ini.
+    fn holder(&self, chat: &str, uid: &str) -> String {
+        if is_group(chat) { self.store.sender(chat, uid).ok().flatten().unwrap_or_default() } else { chat.into() }
+    }
+
     /// Meminta (sisa) file. Jika pengirim offline, statusnya tetap paused.
     fn request(&self, peer: &str, uid: &str) {
         let Ok(Some(f)) = self.store.file(peer, false, uid) else { return };
@@ -234,8 +301,9 @@ impl Node {
         };
         // Kunci dipegang sampai Get terkirim, supaya potongan pertama tidak datang terlalu dini.
         let mut incoming = self.transfers.incoming.lock().unwrap();
-        if let Some(conn) = self.post(peer, Wire::Get { uid: uid.into(), offset: done }) {
-            incoming.insert(key(peer, uid), Incoming { file, done, size: f.size, conn, shown: Instant::now() });
+        let from = self.holder(peer, uid);
+        if let Some(conn) = self.post(&from, Wire::Get { uid: uid.into(), offset: done }) {
+            incoming.insert(key(&from, uid), Incoming { chat: peer.into(), file, done, size: f.size, conn, shown: Instant::now() });
             drop(incoming);
             let _ = self.store.set_state(peer, false, uid, "active");
             self.progress(peer, uid, false, done);
@@ -249,14 +317,16 @@ impl Node {
         let Some(f) = incoming.get_mut(&key(from, &uid)).filter(|f| f.conn == conn) else { return };
         let end = f.done + data.len() as u64;
         if offset != f.done || end > f.size || f.file.write_all(data).is_err() {
+            let chat = f.chat.clone();
             drop(incoming);
-            return self.close_file(from, false, &uid, "failed");
+            return self.close_file(&chat, false, &uid, "failed");
         }
         f.done = end;
         if f.shown.elapsed() > SHOW_EVERY || end == f.size {
             f.shown = Instant::now();
+            let chat = f.chat.clone();
             drop(incoming);
-            self.progress(from, &uid, false, end);
+            self.progress(&chat, &uid, false, end);
         }
     }
 
@@ -268,7 +338,7 @@ impl Node {
         }
         let f = incoming.remove(&k).unwrap();
         drop(incoming);
-        let (me, from) = (self.clone(), from.to_string());
+        let (me, from) = (self.clone(), f.chat.clone());
         tokio::task::spawn_blocking(move || {
             let ok = f.done == f.size && f.file.sync_all().is_ok();
             drop(f);
@@ -321,6 +391,7 @@ impl Node {
                 s.store(true, Ordering::Relaxed);
             }
         } else {
+            let k = key(&self.holder(peer, uid), uid);
             self.transfers.incoming.lock().unwrap().remove(&k);
         }
         let before = self.store.file(peer, me, uid).ok().flatten();
@@ -336,8 +407,14 @@ impl Node {
     /// `sender` benar jika yang berhenti adalah pengirim, jadi bagi kita itu file masuk.
     pub(crate) fn on_stop(&self, from: &str, uid: &str, reason: &str, sender: bool) {
         if ["declined", "cancelled", "failed"].contains(&reason) {
-            self.drop_file(from, !sender, uid, reason);
+            let chat = if sender { self.store.chat_of(from, uid).ok().flatten() } else { None };
+            self.drop_file(chat.as_deref().unwrap_or(from), !sender, uid, reason);
         }
+    }
+
+    /// Pesannya dihapus pengirim: hentikan kirimannya. File yang sudah tersimpan dibiarkan.
+    pub(crate) fn forget_file(&self, chat: &str, uid: &str) {
+        self.drop_file(chat, false, uid, "cancelled");
     }
 
     /// Mengabarkan hasil akhir. Jika lawan offline, diulang saat tersambung lagi.
@@ -347,6 +424,11 @@ impl Node {
             "done" => Wire::Got { uid },
             _ => Wire::Stop { uid, reason: f.state.clone(), sender: f.me },
         };
+        if is_group(&f.peer) {
+            // Pengirimnya tidak menghitung siapa saja yang sudah mengambil, jadi tidak perlu diulang.
+            self.post(&self.holder(&f.peer, &f.uid), m);
+            return;
+        }
         let told = self.post(&f.peer, m).is_some();
         let _ = self.store.set_told(&f.peer, f.me, &f.uid, told);
     }
@@ -355,23 +437,19 @@ impl Node {
         for f in self.store.untold(peer).unwrap_or_default() {
             self.tell(&f);
         }
-        for uid in self.store.paused_incoming(peer).unwrap_or_default() {
-            self.request(peer, &uid);
+        for (chat, uid) in self.store.paused_incoming(peer).unwrap_or_default() {
+            self.request(&chat, &uid);
         }
     }
 
     pub(crate) fn conn_lost(&self, peer: &str, conn: u64) {
-        let lost: Vec<String> = {
+        let lost: Vec<Key> = {
             let mut incoming = self.transfers.incoming.lock().unwrap();
-            let uids: Vec<String> =
-                incoming.iter().filter(|(k, f)| k.0 == peer && f.conn == conn).map(|(k, _)| k.1.clone()).collect();
-            for u in &uids {
-                incoming.remove(&key(peer, u));
-            }
-            uids
+            let keys: Vec<Key> = incoming.iter().filter(|(k, f)| k.0 == peer && f.conn == conn).map(|(k, _)| k.clone()).collect();
+            keys.iter().filter_map(|k| incoming.remove(k).map(|f| key(&f.chat, &k.1))).collect()
         };
-        for uid in lost {
-            let _ = self.store.pause(peer, false, &uid);
+        for (chat, uid) in lost {
+            let _ = self.store.pause(&chat, false, &uid);
         }
         if self.online(peer) {
             self.resume_files(peer);

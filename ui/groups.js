@@ -8,7 +8,7 @@ const isOnline = (id) => id === state.me.id || !!person(id)?.online;
 function groupLast(g) {
   if (!g.last) return '';
   if (g.last.status === 'note') return g.last.text;
-  return `${g.last.me ? 'Anda' : memberName(g, g.last.sender)}: ${preview(g.last.text)}`;
+  return `${g.last.me ? 'Anda' : memberName(g, g.last.sender)}: ${lastText(g.last)}`;
 }
 
 function groupStatus({ got, read, total }) {
@@ -21,14 +21,16 @@ function groupStatus({ got, read, total }) {
 function groupMessageHtml(g, m, prev) {
   if (m.status === 'note') return `<p class="day">${esc(m.text)}</p>`;
   const named = !m.me && prev?.sender !== m.sender;
-  return `<div class="msg ${m.me ? 'mine' : ''}">
-    ${named ? `<strong class="from from${parseInt(m.sender.slice(0, 4), 16) % 6}">${esc(memberName(g, m.sender))}</strong>` : ''}${textHtml(m, m.sender)}
-    <small class="meta">${hour(m.ts)}${m.me ? ` · ${groupStatus(m.tally)}` : ''}${keepHtml(m)}</small></div>`;
+  const name = named ? `<strong class="from from${parseInt(m.sender.slice(0, 4), 16) % 6}">${esc(memberName(g, m.sender))}</strong>` : '';
+  if (m.file) return fileMessageHtml({ peer: g.id, uid: m.uid, me: m.me, name: m.text, from: m.sender, ...m.file }, m, name);
+  return `<div class="msg ${m.me ? 'mine' : ''} ${photoOf(m.text) ? 'media' : ''}" data-uid="${esc(m.uid)}">${toolsHtml(m)}
+    ${name}${quoteHtml(m)}${m.gone ? GONE : textHtml(m, m.sender)}
+    <small class="meta">${hour(m.ts)}${m.edited ? ' · diedit' : ''}${m.me && !m.gone ? ` · ${groupStatus(m.tally)}` : ''}${keepHtml(m)}</small>${reactsHtml(m)}</div>`;
 }
 
 function groupHeadHtml(g) {
   const about = g.state === 'in' ? `${g.members.length} anggota · ${g.members.filter((m) => isOnline(m.id)).length} online` : 'Anda bukan anggota lagi';
-  return `${avatar(g)}<div class="grow"><h2>${esc(g.name)}</h2>${typingHtml(g) || `<small>${about}</small>`}</div>${iconBtn('groupInfo', g.id, 'info', 'Info grup')}`;
+  return `${avatar(g)}<div class="grow"><h2>${esc(g.name)}</h2>${typingHtml(g) || `<small>${about}${g.muted ? ' · dibisukan' : ''}</small>`}</div>${iconBtn('groupInfo', g.id, 'info', 'Info grup')}${iconBtn('askDeleteChat', g.id, 'trash', 'Hapus chat')}`;
 }
 
 /* ---------- Kotak dialog ---------- */
@@ -40,9 +42,9 @@ function openDialog(html) {
 }
 const closeDialog = () => $('#dialog').close();
 
-const pickHtml = (people) => people.map((p) => `<label class="pick">${avatar(p)}
-    <span class="grow"><strong>${esc(p.name)}</strong><small>${esc(p.pc)}</small></span>
-    <input type="checkbox" value="${esc(p.id)}"></label>`).join('');
+const pickHtml = (people, on = false) => people.map((p) => `<label class="pick">${avatar(p)}
+    <span class="grow"><strong>${esc(p.name)}</strong><small>${p.members ? `Grup, ${p.members.length} anggota` : esc(p.pc)}</small></span>
+    <input type="checkbox" value="${esc(p.id)}" ${on ? 'checked' : ''}></label>`).join('');
 const picked = () => [...document.querySelectorAll('#dialog .pick input:checked')].map((i) => i.value);
 
 function groupInfoHtml(g) {
@@ -51,7 +53,13 @@ function groupInfoHtml(g) {
   const list = g.members.map(({ id }) => `<li class="pick">${avatar({ id, name: id === state.me.id ? state.me.name : memberName(g, id), online: isOnline(id), photo: id === state.me.id ? state.me.photo : person(id)?.photo })}
       <span class="grow"><strong>${esc(memberName(g, id))}</strong></span>
       ${id === g.owner ? '<span class="tag">Pengelola</span>' : boss ? `<button class="btn quiet" data-act="removeMember" data-id="${esc(id)}">Keluarkan</button>` : ''}</li>`).join('');
-  return `<h2>${esc(g.name)}</h2><small>${inside ? `${g.members.length} anggota` : 'Anda bukan anggota lagi. Riwayat chat masih bisa dibaca.'}</small>
+  return `<div class="group-top">${avatar(g)}<div class="grow"><h2>${esc(g.name)}</h2><small>${inside ? `${g.members.length} anggota` : 'Anda bukan anggota lagi. Riwayat chat masih bisa dibaca.'}</small></div></div>
+    ${boss ? `<div class="group-edit"><input type="file" id="group-photo" accept="image/*" hidden>
+      <button class="btn quiet" data-act="renameGroup" data-id="${g.id}">Ganti nama</button>
+      <button class="btn quiet" data-act="pickGroupPhoto">${g.photo ? 'Ganti foto' : 'Pilih foto'}</button>
+      ${g.photo ? `<button class="btn quiet" data-act="dropGroupPhoto" data-id="${g.id}">Hapus foto</button>` : ''}</div>` : ''}
+    ${inside ? `<div class="set"><label for="group-mute">Bisukan grup<small class="hint">Pesan tetap masuk, tanpa bunyi dan notifikasi. Hanya di PC ini.</small></label>
+      <input type="checkbox" class="switch" id="group-mute" ${g.muted ? 'checked' : ''}></div>` : ''}
     <ul class="picks">${inside ? list : ''}</ul>
     <div class="ends">${boss && state.people.some((p) => !g.members.some((m) => m.id === p.id)) ? `<button class="btn quiet" data-act="addMembers" data-id="${g.id}">Tambah anggota</button>` : ''}
       <button class="btn quiet bad" data-act="askLeave" data-id="${g.id}">${inside ? 'Keluar dari grup' : 'Hapus dari daftar'}</button>
@@ -67,6 +75,15 @@ function updateGroupInfo() {
   $('#dialog').innerHTML = html;
   $('#dialog').dataset.shown = html;
 }
+
+document.addEventListener('change', (e) => {
+  const id = infoOpen;
+  if (e.target.id === 'group-mute') invoke('mute_group', { group: id, on: e.target.checked }).catch(toast);
+  if (e.target.id === 'group-photo' && e.target.files[0]) {
+    cropPhoto(e.target.files[0]).then((data) => invoke('set_group_photo', { group: id, data })).catch(toast);
+    e.target.value = '';
+  }
+});
 
 const GROUP_ACTIONS = {
   closeDialog,
@@ -86,6 +103,14 @@ const GROUP_ACTIONS = {
   addMembers: (id) => openDialog(`<form id="member-form" data-id="${esc(id)}"><h2>Tambah anggota</h2>
       <div class="picks">${pickHtml(state.people.filter((p) => !group(id).members.some((m) => m.id === p.id)))}</div>
       <div class="ends"><button class="btn quiet" type="button" data-act="groupInfo" data-id="${esc(id)}">Kembali</button><button class="btn">Tambahkan</button></div></form>`),
+  pickGroupPhoto: () => $('#group-photo').click(),
+  dropGroupPhoto: (id) => invoke('set_group_photo', { group: id, data: [] }),
+  renameGroup: (id) => {
+    openDialog(`<form id="rename-form" data-id="${esc(id)}"><h2>Ganti nama grup</h2>
+      <div class="field"><label for="group-name">Nama baru</label><input id="group-name" maxlength="40" required autocomplete="off" value="${esc(group(id).name)}"></div>
+      <div class="ends"><button class="btn quiet" type="button" data-act="groupInfo" data-id="${esc(id)}">Kembali</button><button class="btn">Simpan</button></div></form>`);
+    $('#group-name').select();
+  },
   removeMember: (member) => invoke('remove_member', { group: infoOpen, member }),
   askLeave: (id) => {
     const g = group(id);
@@ -107,7 +132,7 @@ const GROUP_ACTIONS = {
 
 // Tombol dikunci selama diproses supaya klik ganda tidak membuat dua grup.
 async function once(form, work) {
-  if (!picked().length) return toast('Pilih minimal satu anggota');
+  if (!picked().length) return toast('Pilih minimal satu');
   const button = form.querySelector('.btn:not([type])');
   button.disabled = true;
   try {
@@ -117,6 +142,12 @@ async function once(form, work) {
   }
 }
 const GROUP_FORMS = {
+  'rename-form': async (form) => {
+    const { id } = form.dataset;
+    await invoke('rename_group', { group: id, name: $('#group-name').value });
+    Object.assign(state, await invoke('snapshot'));
+    GROUP_ACTIONS.groupInfo(id);
+  },
   'group-form': (form) => once(form, async () => {
     const id = await invoke('create_group', { name: $('#group-name').value, members: picked() });
     closeDialog();

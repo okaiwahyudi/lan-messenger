@@ -40,6 +40,18 @@ document.addEventListener('input', (e) => {
   if (e.target.id === 'text') tellTyping(!!e.target.value.trim());
 });
 
+/* ---------- PING ---------- */
+// Harus sama dengan PING di live.rs.
+const PING = 'PING!!!';
+function onPing({ peer, sound }) {
+  const el = state.page === 'chat' && state.chat === peer ? $('.room') : $('#page');
+  el.classList.remove('shake');
+  el.getBoundingClientRect(); // supaya getarannya mulai dari awal
+  el.classList.add('shake');
+  setTimeout(() => el.classList.remove('shake'), 900);
+  if (sound) playSound().catch(() => {});
+}
+
 /* ---------- Lagu ---------- */
 const songHtml = (song) => (song ? `<small class="song" title="${esc(song)}">${icon('note')}<span>${esc(song)}</span></small>` : '');
 const mySong = () => {

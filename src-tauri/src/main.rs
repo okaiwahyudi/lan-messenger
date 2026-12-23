@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod call_window;
+mod changes;
 mod files;
 mod groups;
 mod link;
@@ -62,13 +63,13 @@ fn snapshot(node: App) -> Result<Snapshot, String> {
 }
 
 #[tauri::command]
-fn messages(node: App, peer: &str) -> Result<Vec<Message>, String> {
-    node.messages(peer)
+fn messages(node: App, peer: &str, upto: Option<&str>) -> Result<Vec<Message>, String> {
+    node.messages_upto(peer, upto)
 }
 
 #[tauri::command]
-fn send(app: AppHandle, node: App, peer: &str, text: &str) -> Result<(), String> {
-    node.send(peer, text)?;
+fn send(app: AppHandle, node: App, peer: &str, text: &str, re: Option<&str>) -> Result<(), String> {
+    node.reply(peer, text, re)?;
     notice::replied(&app, peer);
     Ok(())
 }
@@ -92,6 +93,78 @@ fn remove_member(node: App, group: &str, member: &str) -> Result<(), String> {
 fn leave_group(app: AppHandle, node: App, group: &str) -> Result<(), String> {
     notice::seen(&app, group);
     node.leave_group(group)
+}
+
+#[tauri::command]
+fn edit_message(node: App, chat: &str, uid: &str, text: &str) -> Result<(), String> {
+    node.edit_message(chat, uid, text)
+}
+
+#[tauri::command]
+fn react(node: App, chat: &str, uid: &str, emoji: &str) -> Result<(), String> {
+    node.react(chat, uid, emoji)
+}
+
+#[tauri::command]
+fn delete_message(node: App, chat: &str, uid: &str, all: bool) -> Result<(), String> {
+    node.delete_message(chat, uid, all)
+}
+
+#[tauri::command]
+fn delete_chat(app: AppHandle, node: App, chat: &str) -> Result<(), String> {
+    notice::replied(&app, chat);
+    node.delete_chat(chat)
+}
+
+#[tauri::command]
+async fn forward(app: AppHandle, node: App<'_>, chat: String, uid: String, to: Vec<String>) -> Result<(), String> {
+    to.iter().for_each(|id| notice::replied(&app, id));
+    node.forward(&chat, &uid, &to)
+}
+
+#[tauri::command]
+async fn search_messages(node: App<'_>, q: String) -> Result<Vec<store::Found>, String> {
+    node.search_messages(&q)
+}
+
+#[tauri::command]
+fn announce(node: App, to: Vec<String>, text: &str) -> Result<(), String> {
+    node.broadcast(&to, text)
+}
+
+#[tauri::command]
+fn announces(node: App) -> Result<Vec<store::Announce>, String> {
+    node.announces()
+}
+
+#[tauri::command]
+fn rename_group(node: App, group: &str, name: &str) -> Result<(), String> {
+    node.rename_group(group, name)
+}
+
+#[tauri::command]
+fn mute_group(app: AppHandle, node: App, group: &str, on: bool) -> Result<(), String> {
+    if on {
+        notice::seen(&app, group);
+    }
+    node.mute_group(group, on)
+}
+
+#[tauri::command]
+fn set_group_photo(node: App, group: &str, data: Vec<u8>) -> Result<(), String> {
+    node.set_group_photo(group, &data)
+}
+
+#[tauri::command]
+fn photo_ready(node: App, from: &str, hash: &str, ask: bool) -> bool {
+    node.photo_ready(from, hash, ask)
+}
+
+#[tauri::command]
+async fn save_photo(node: App<'_>, hash: String, name: String) -> Result<(), String> {
+    let path = node.save_photo(&hash, &name)?;
+    let _ = tauri_plugin_opener::reveal_item_in_dir(path);
+    Ok(())
 }
 
 #[tauri::command]
@@ -172,12 +245,16 @@ fn files(node: App) -> Result<Vec<FileRec>, String> {
 }
 
 /// Mengembalikan pesan kesalahan untuk file yang tidak bisa dikirim.
+/// `re` hanya berlaku untuk file pertama di grup.
 #[tauri::command]
-fn send_files(app: AppHandle, node: App, peer: &str, paths: Vec<PathBuf>) -> Result<(), String> {
+async fn send_files(app: AppHandle, node: App<'_>, peer: String, paths: Vec<PathBuf>, re: Option<String>) -> Result<(), String> {
     if !paths.is_empty() {
-        notice::replied(&app, peer);
+        notice::replied(&app, &peer);
     }
-    let errors: Vec<String> = paths.iter().filter_map(|p| node.send_file(peer, p).err()).collect();
+    let send = |(i, p): (usize, &PathBuf)| {
+        node.send_path(&peer, p, re.as_deref().filter(|_| i == 0)).err()
+    };
+    let errors: Vec<String> = paths.iter().enumerate().filter_map(send).collect();
     if errors.is_empty() { Ok(()) } else { Err(errors.join(" ")) }
 }
 
@@ -276,6 +353,7 @@ fn main() {
         app.manage(preview::Drafts::default());
         let notify = move |e: Event| match e {
             Event::Changed => drop(handle.emit("changed", ())),
+            Event::Removed { peer } => notice::removed(&handle, &peer),
             Event::Call(c) => drop(handle.emit("call", c)),
             Event::Progress { peer, uid, me, done } => {
                 drop(handle.emit("progress", serde_json::json!({ "peer": peer, "uid": uid, "me": me, "done": done })))
@@ -283,12 +361,13 @@ fn main() {
             Event::Typing { from, chat, on } => {
                 drop(handle.emit("typing", serde_json::json!({ "from": from, "chat": chat, "on": on })))
             }
-            Event::NewMessage { peer, name, text, remind } => notice::message(&handle, peer, name, text, remind),
+            Event::NewMessage { peer, name, text, remind, ping } => notice::message(&handle, peer, name, text, remind, ping),
         };
         let downloads = app.path().download_dir().unwrap_or_else(|_| dir.clone()).join("LAN Messenger");
         let node = tauri::async_runtime::block_on(Node::start(&dir, Ipv4Addr::UNSPECIFIED, true, downloads, notify))
             .map_err(|e| e as Box<dyn std::error::Error>)?;
         node.starter_gifs();
+        node.clean_pastes();
         live::watch_song(node.clone());
         startup::first_run(&node);
         let quiet = startup::quiet(&node);
@@ -350,6 +429,8 @@ fn main() {
         screen::screens, screen::screen_thumb, screen::screen_frame,
         set_notify, set_remind, set_search, notice::notices, notice::notice_open, notice::notice_close, files, send_files,
         preview::draft_files, set_auto_media, typing, set_share_song,
+        edit_message, react, delete_message, delete_chat, forward, search_messages, announce, announces, screen::screenshot,
+        rename_group, mute_group, set_group_photo, photo_ready, save_photo, preview::save_paste,
         set_photo, media, gifs, keep_gif, drop_gif, pick_gifs,
         pick_files, pick_folder, accept_file, cancel_file, open_file, startup::startup, startup::set_startup, update::check_update, update::install_update])
     .run(tauri::generate_context!())

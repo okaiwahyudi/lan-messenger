@@ -29,6 +29,21 @@ const PATHS = {
   cross: '<path d="M6 6l12 12M18 6 6 18"/>',
   small: '<path d="M4 14h6v6M20 10h-6V4M14 10l6-6M10 14l-6 6"/>',
   big: '<path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>',
+  reply: '<path d="M10 5 4 11l6 6M4 11h9a7 7 0 0 1 7 7v1"/>',
+  ping: '<path d="M7 16V11a5 5 0 0 1 10 0v5l1.500 2h-13zM10.500 20.500h3M3.500 9A8 8 0 0 1 6 4.500M20.500 9A8 8 0 0 0 18 4.500"/>',
+  mute: '<path d="M7 16V11a5 5 0 0 1 8-4M17 11v5l1.500 2h-13M10.500 20.500h3M4 4l16 16"/>',
+  more: '<path d="M12 5.500v.1M12 12v.1M12 18.500v.1"/>',
+  trash: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10.500 11v5M13.500 11v5"/>',
+  forward: '<path d="m14 5 6 6-6 6M20 11h-9a7 7 0 0 0-7 7v1"/>',
+  pencil: '<path d="M4 20l1-4.500L16 4.500l3.500 3.500L8.500 19z"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4H4v12h4"/>',
+  horn: '<path d="M4 10v4h3l8 5V5l-8 5zM18.500 9.500a4 4 0 0 1 0 5"/>',
+  pause: '<path d="M8 5v14M16 5v14"/>',
+  crop: '<path d="M7 3v14h14M3 7h14v14"/>',
+  arrow: '<path d="M5 19 19 5M9 5h10v10"/>',
+  box: '<rect x="4" y="6" width="16" height="12"/>',
+  hide: '<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/>',
+  undo: '<path d="M8 5 4 9l4 4M4 9h10a5 5 0 0 1 0 10H9"/>',
   back: '<path d="m15 5-7 7 7 7"/>',
 };
 const icon = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${PATHS[n]}</svg>`;
@@ -37,14 +52,14 @@ const MENU = [
   ['chat', 'Chat', 'chat'], ['calls', 'Panggilan', 'phone'], ['files', 'File', 'file'],
   ['people', 'Kontak', 'people'], ['settings', 'Pengaturan', 'gear'],
 ];
-const state = { page: 'chat', chat: null, me: null, people: [], groups: [], messages: [] };
+const state = { page: 'chat', chat: null, me: null, people: [], groups: [], messages: [], upto: null };
 
 const person = (id) => state.people.find((p) => p.id === id);
 const chatWith = (id) => person(id) ?? group(id);
 const code = (id) => id.slice(0, 16).toUpperCase().match(/.{4}/g).join('-');
 const initials = (n) => n.split(/[\s._-]+/).filter(Boolean).map((w) => [...w][0]).slice(0, 2).join('').toUpperCase();
 const avatar = (p) =>
-  `<span class="avatar ${p.members ? 'square ' : ''}tone${parseInt(p.id.slice(0, 4), 16) % 6}">${esc(initials(p.name))}${p.photo ? `<img alt="" data-media="${esc(p.photo)}" data-from="${esc(p.id)}">` : ''}${'online' in p ? `<i class="${p.online ? 'on' : ''}"></i>` : ''}</span>`;
+  `<span class="avatar ${p.members ? 'square ' : ''}tone${parseInt(p.id.slice(0, 4), 16) % 6}">${esc(initials(p.name))}${p.photo ? `<img alt="" data-media="${esc(p.photo)}" data-from="${esc(p.owner ?? p.id)}">` : ''}${'online' in p ? `<i class="${p.online ? 'on' : ''}"></i>` : ''}</span>`;
 const iconBtn = (act, id, ic, label, off = false) =>
   `<button class="icon-btn" type="button" data-act="${act}" data-id="${esc(id)}" aria-label="${label}" title="${label}" ${off ? 'disabled' : ''}>${icon(ic)}</button>`;
 const callBtn = (p) => iconBtn('call', p.id, 'phone', 'Telepon', !p.online) + iconBtn('videoCall', p.id, 'video', 'Video call', !p.online);
@@ -108,7 +123,7 @@ async function findUpdate() {
 }
 
 function renderMenu() {
-  const unread = [...state.people, ...state.groups].reduce((n, p) => n + p.unread, 0);
+  const unread = [...state.people, ...state.groups].reduce((n, p) => n + (p.muted ? 0 : p.unread), 0);
   $('#menu').innerHTML = MENU.map(([id, label, ic]) =>
     `<button data-act="page" data-id="${id}" ${state.page === id ? 'aria-current="page"' : ''}>
       ${icon(ic)}<span>${label}</span>${id === 'chat' && unread ? `<b class="badge">${unread}</b>` : ''}</button>`).join('')
@@ -118,16 +133,18 @@ function renderMenu() {
 
 /* ---------- Chat ---------- */
 function chatListHtml() {
-  const q = ($('#search')?.value || '').toLowerCase();
+  const typed = ($('#search')?.value || '').trim();
+  const q = typed.toLowerCase();
   const chats = [...state.people.filter((p) => p.last || p.id === state.chat), ...state.groups];
   if (!chats.length) return '<p class="none">Belum ada percakapan. Pilih orang di menu Kontak.</p>';
   const items = chats.filter((p) => p.name.toLowerCase().includes(q)).sort((a, b) => b.order - a.order);
-  if (!items.length) return '<p class="none">Tidak ada percakapan dengan nama itu.</p>';
+  const inside = q ? foundHtml(typed) : '';
+  if (!items.length && !inside) return '<p class="none">Tidak ada nama atau pesan yang cocok.</p>';
   return items.map((p) => `<button class="chat-item" data-act="open" data-id="${p.id}" ${state.chat === p.id ? 'aria-current="true"' : ''}>
       ${avatar(p)}
-      <span class="chat-text"><strong>${esc(p.name)}</strong>${typingHtml(p) || `<small>${p.members ? esc(groupLast(p)) : p.last ? (p.last.me ? 'Anda: ' : '') + esc(lastText(p.last)) : 'Belum ada pesan'}</small>`}</span>
-      <span class="chat-side"><time>${p.last ? when(p.last.ts) : ''}</time>${p.unread ? `<b class="badge">${p.unread}</b>` : ''}</span>
-    </button>`).join('');
+      <span class="chat-text"><strong>${esc(p.name)}${p.muted ? icon('mute') : ''}</strong>${typingHtml(p) || `<small>${p.members ? esc(groupLast(p)) : p.last ? (p.last.me ? 'Anda: ' : '') + esc(lastText(p.last)) : 'Belum ada pesan'}</small>`}</span>
+      <span class="chat-side"><time>${p.last ? when(p.last.ts) : ''}</time>${p.unread ? `<b class="badge ${p.muted ? 'calm' : ''}">${p.unread}</b>` : ''}</span>
+    </button>`).join('') + inside;
 }
 
 // Satu elemen untuk tiap isi daftar.
@@ -142,27 +159,29 @@ function messageParts(p) {
     if (p.members) return [...label, groupMessageHtml(p, m, label.length ? null : state.messages[i - 1])];
     if (m.file) {
       const f = { peer: p.id, uid: m.uid, me: m.me, name: m.text, ...m.file };
-      if (showable(f)) return [...label, mediaMessageHtml(f, m.ts)];
-      return [...label, `<div class="msg file-msg ${m.me ? 'mine' : ''}"><div class="file-card">${fileHtml(f)}</div>
-        <small class="meta">${hour(m.ts)}</small></div>`];
+      return [...label, fileMessageHtml(f, m)];
     }
-    return [...label, `<div class="msg ${m.me ? 'mine' : ''}">${textHtml(m, p.id)}
-      <small class="meta">${hour(m.ts)}${m.me ? ` · ${status[m.status]}` : ''}${keepHtml(m)}</small></div>`];
+    return [...label, `<div class="msg ${m.me ? 'mine' : ''} ${photoOf(m.text) ? 'media' : ''}" data-uid="${esc(m.uid)}">${toolsHtml(m)}${quoteHtml(m)}${m.gone ? GONE : textHtml(m, p.id)}
+      <small class="meta">${hour(m.ts)}${m.edited ? ' · diedit' : ''}${m.me && !m.gone ? ` · ${status[m.status]}` : ''}${keepHtml(m)}</small>${reactsHtml(m)}</div>`];
   }).concat(typed);
 }
 
 // Dipanggil setiap ada perubahan. Kolom ketik tidak disentuh supaya tulisan tidak hilang.
 function updateChat(toBottom) {
+  // Saat aplikasi baru dibuka, kabar dari PC lain bisa datang sebelum layar pertama digambar.
+  if (!$('#chat-list')) return;
   put($('#chat-list'), chatListHtml());
   const online = state.people.filter((p) => p.online).length;
   $('#net').innerHTML = `<i class="${online ? 'on' : ''}"></i><span>${online} orang online<small>${state.me.ip === '-' ? 'Tidak ada jaringan' : `IP Anda ${esc(state.me.ip)}`}</small>${songHtml(state.me.song)}</span>`;
   const p = state.chat && chatWith(state.chat);
-  if (!p) return;
+  // Percakapan baru dipilih, tetapi layarnya belum digambar. render() segera menyusul.
+  if (!p || shownChat !== state.chat) return;
   put($('#room-head'), `<span class="back">${iconBtn('close', '', 'back', 'Kembali')}</span>${p.members ? groupHeadHtml(p) : `${avatar(p)}
-    <div class="grow"><h2>${esc(p.name)}</h2>${typingHtml(p) || songHtml(p.song) || `<small>${p.online ? `Online di ${esc(p.pc)}` : `Terakhir online ${when(p.last_seen)}`}</small>`}</div>${callBtn(p)}`}`);
+    <div class="grow"><h2>${esc(p.name)}</h2>${typingHtml(p) || songHtml(p.song) || `<small>${p.online ? `Online di ${esc(p.pc)}` : `Terakhir online ${when(p.last_seen)}`}</small>`}</div>${callBtn(p)}${p.last ? iconBtn('askDeleteChat', p.id, 'trash', 'Hapus chat') : ''}`}`);
   $('#notice').hidden = p.members ? p.state === 'in' : p.online;
   $('#notice').textContent = p.members ? 'Anda bukan anggota grup ini lagi.' : `${p.name} sedang offline. Pesan terkirim saat Anda berdua online.`;
   $('#composer').hidden = !!p.members && p.state !== 'in';
+  drawReply();
   const m = $('#messages');
   const atEnd = m.scrollHeight - m.scrollTop - m.clientHeight < 80;
   putList(m, messageParts(p));
@@ -175,17 +194,21 @@ function chatPage() {
       <div class="messages" id="messages"></div>
       <p class="notice" id="notice" hidden></p>
       <div class="picker" id="picker" hidden></div>
+      <div class="reply-bar" id="reply-bar" hidden></div>
       <form class="composer" id="composer">
-        ${group(state.chat) ? '' : iconBtn('attach', state.chat, 'clip', 'Kirim file')}
-        ${iconBtn('emoji', '', 'smile', 'Emoji')}${iconBtn('gif', '', 'gif', 'GIF')}
-        <input id="text" autocomplete="off" maxlength="4000" placeholder="Tulis pesan" aria-label="Tulis pesan">
-        <button class="icon-btn primary" aria-label="Kirim" title="Kirim">${icon('send')}</button>
-      </form>`
+        ${iconBtn('attach', state.chat, 'clip', 'Kirim file')}
+        ${iconBtn('emoji', '', 'smile', 'Emoji')}${iconBtn('gif', '', 'gif', 'GIF')}${iconBtn('shot', '', 'crop', 'Screenshot')}${iconBtn('ping', '', 'ping', 'PING!!!')}
+        <textarea id="text" rows="1" maxlength="4000" placeholder="Tulis pesan" aria-label="Tulis pesan" title="Enter untuk mengirim, Shift+Enter untuk baris baru"></textarea>
+        <button class="icon-btn primary" id="send" aria-label="Kirim" title="Kirim">${icon('send')}</button>
+        <button class="icon-btn" id="record" type="button" data-act="record" aria-label="Rekam pesan suara" title="Rekam pesan suara">${icon('mic')}</button>
+      </form>
+      <div class="rec-bar" role="status"><i></i><span class="grow">Merekam <b id="rec-time">0.00</b></span>
+        <button class="btn quiet" data-act="voiceCancel">Batal</button><button class="btn" data-act="voiceSend">Kirim</button></div>`
     : `<div class="empty"><h2>Pilih percakapan</h2><p>Atau mulai chat baru dari daftar kontak.</p>
       <button class="btn" data-act="page" data-id="people">Buka kontak</button></div>`;
   return `<div class="chat ${state.chat ? 'has-room' : ''}">
-    <aside class="list"><header class="list-head"><h1>Chat</h1>${iconBtn('newGroup', '', 'newGroup', 'Buat grup')}</header>
-      <input type="search" id="search" placeholder="Cari nama" aria-label="Cari nama">
+    <aside class="list"><header class="list-head"><h1>Chat</h1><span class="icons">${iconBtn('announce', '', 'horn', 'Kirim pengumuman')}${iconBtn('newGroup', '', 'newGroup', 'Buat grup')}</span></header>
+      <input type="search" id="search" placeholder="Cari nama atau isi chat" aria-label="Cari nama atau isi chat">
       <div class="scroll" id="chat-list"></div>
       <footer class="net" id="net"></footer></aside>
     <section class="room">${room}</section></div>`;
@@ -338,7 +361,7 @@ async function refresh() {
     do {
       again = false;
       const chat = state.chat;
-      const [snap, messages] = await Promise.all([invoke('snapshot'), chat ? invoke('messages', { peer: chat }) : []]);
+      const [snap, messages] = await Promise.all([invoke('snapshot'), chat ? invoke('messages', { peer: chat, upto: state.upto }) : []]);
       Object.assign(state, snap);
       if (chat !== state.chat) { again = true; continue; }
       state.messages = messages;
@@ -368,7 +391,7 @@ const ACTIONS = {
   page: (id) => { state.page = id; render(); markRead(); },
   open: async (id) => {
     const messages = await invoke('messages', { peer: id });
-    Object.assign(state, { page: 'chat', chat: id, messages });
+    Object.assign(state, { page: 'chat', chat: id, upto: null, messages });
     render();
     $('#text').focus();
     markRead();
@@ -403,18 +426,21 @@ const ACTIONS = {
   ...GROUP_ACTIONS,
   ...MEDIA_ACTIONS,
   ...PREVIEW_ACTIONS,
+  ...REPLY_ACTIONS,
+  ...MENU_ACTIONS,
+  ...FIND_ACTIONS,
+  ...VOICE_ACTIONS,
+  ...SHOT_ACTIONS,
 };
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-act]');
   if (b) Promise.resolve(ACTIONS[b.dataset.act](b.dataset.id)).catch(toast);
 });
-document.addEventListener('input', (e) => {
-  if (e.target.id === 'search') put($('#chat-list'), chatListHtml());
-});
-
 const FORMS = {
   ...GROUP_FORMS,
   ...PREVIEW_FORMS,
+  ...MENU_FORMS,
+  ...FIND_FORMS,
   composer: async () => {
     const input = $('#text');
     const text = input.value.trim();
@@ -422,8 +448,15 @@ const FORMS = {
     input.value = '';
     tellTyping(false);
     showPicker('');
+    const chat = state.chat;
+    const editing = edits.get(chat);
     try {
-      await invoke('send', { peer: state.chat, text });
+      if (editing) {
+        await invoke('edit_message', { chat, uid: editing, text });
+        edits.delete(chat);
+        return drawReply();
+      }
+      await sendText(chat, text);
     } catch (e) {
       input.value = text;
       throw e;
@@ -484,6 +517,7 @@ document.documentElement.dataset.theme = localStorage.theme || 'system';
 (async () => {
   await listen('changed', refresh);
   await listen('typing', (e) => onTyping(e.payload));
+  await listen('ping', (e) => onPing(e.payload));
   await listen('progress', (e) => onProgress(e.payload));
   await listen('tauri://drag-drop', (e) => onDrop(e.payload.paths));
   await listen('update', (e) => showUpdating(e.payload.size ? `${percent(e.payload.done, e.payload.size)}%` : 'Mengunduh'));

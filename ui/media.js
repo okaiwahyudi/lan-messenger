@@ -3,7 +3,10 @@
 // Harus sama dengan GIF_TEXT di media.rs.
 const GIF_TEXT = '[GIF] Perbarui LAN Messenger untuk melihatnya. [gif:';
 const gifOf = (text) => (text.startsWith(GIF_TEXT) && /^[0-9a-f]{64}\]$/.test(text.slice(GIF_TEXT.length)) ? text.slice(GIF_TEXT.length, -1) : null);
-const preview = (text) => (gifOf(text) ? 'GIF' : text);
+// Harus sama dengan PHOTO_TEXT di media.rs.
+const PHOTO_TEXT = '[Foto] Perbarui LAN Messenger untuk melihatnya. [foto:';
+const photoOf = (text) => (text.startsWith(PHOTO_TEXT) && /^[0-9a-f]{64}\]$/.test(text.slice(PHOTO_TEXT.length)) ? text.slice(PHOTO_TEXT.length, -1) : null);
+const preview = (text) => (gifOf(text) ? 'GIF' : photoOf(text) ? 'Foto' : text);
 
 /* ---------- Mengisi gambar ---------- */
 // Gambar ditulis sebagai <img data-media="hash" data-from="ID PC">, lalu isinya diambil dari Rust.
@@ -22,7 +25,24 @@ async function fill(img) {
     urls.delete(media);
   }
 }
-const fillImages = () => document.querySelectorAll('img[data-media]:not([src])').forEach(fill);
+// Foto di grup bisa besar, jadi dibaca lewat alamat `lihat` seperti foto di chat biasa.
+async function fillPhoto(img, ask) {
+  const { photo, from } = img.dataset;
+  const go = ask || state.me.auto_media;
+  if (await invoke('photo_ready', { from, hash: photo, ask: go })) {
+    if (!img.src) img.src = lookAt(`m/${photo}`);
+    return;
+  }
+  const note = img.nextElementSibling;
+  const text = !go ? 'Tampilkan foto' : person(from)?.online ? 'Memuat foto' : 'Menunggu pengirimnya online';
+  // Hanya ditulis jika berubah: setiap perubahan memanggil fillImages lagi.
+  if (note && note.textContent !== text) note.textContent = text;
+}
+const fillImages = () => {
+  document.querySelectorAll('img[data-media]:not([src])').forEach(fill);
+  document.querySelectorAll('img[data-photo]:not([src])').forEach((img) => fillPhoto(img).catch(() => {}));
+  if (playing) paintVoice();
+};
 new MutationObserver(fillImages).observe(document, { childList: true, subtree: true });
 
 /* ---------- Isi pesan ---------- */
@@ -30,21 +50,20 @@ const BIG = /^(?:\p{Extended_Pictographic}(?:\ufe0f|\p{Emoji_Modifier}|\u200d\p{
 function textHtml(m, from) {
   const gif = gifOf(m.text);
   if (gif) return `<img class="gif" alt="GIF" data-media="${gif}" data-from="${esc(from)}">`;
+  const photo = photoOf(m.text);
+  if (photo) return `<button class="shot" data-act="viewPhoto" data-id="${photo}" aria-label="Lihat foto"><img alt="Foto" data-photo="${photo}" data-from="${esc(from)}" decoding="async"><span class="wait"></span></button>`;
+  if (m.text === PING) return `<p class="ping">${PING}</p>`;
   return `<p ${BIG.test(m.text) ? 'class="big"' : ''}>${esc(m.text)}</p>`;
 }
 const keepHtml = (m) => (!m.me && gifOf(m.text) ? ` · <button class="link" data-act="keepGif" data-id="${gifOf(m.text)}">Simpan GIF</button>` : '');
 
 /* ---------- Panel emoji dan GIF ---------- */
-const EMOJI = [
-  ['Wajah', '😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 😉 😊 😇 🥰 😍 🤩 😘 😗 😚 😋 😛 😜 🤪 😝 🤑 🤗 🤭 🤫 🤔 🤐 🤨 😐 😑 😶 😏 😒 🙄 😬 😌 😔 😪 🤤 😴 😷 🤒 🤕 🤢 🤧 🥵 🥶 😵 🤯 🥳 😎 🤓 🧐 😕 😟 🙁 😮 😲 😳 🥺 😨 😰 😥 😢 😭 😱 😖 😞 😓 😩 😫 🥱 😤 😡 😠 🤬 😈 💀 💩 🤡 👻 👽 🤖'],
-  ['Tangan dan orang', '👍 👎 👌 🤏 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ ✋ 🤚 🖐️ 👋 👏 🙌 🤲 🙏 🤝 💪 ✍️ 👀 🧠 🙋 🤦 🤷 🙇 💁 🙅 🙆 🏃 💃 🕺 👨‍💻 👩‍💻 👷 👮 🧑‍🍳'],
-  ['Hati dan simbol', '❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 💔 💕 💖 💯 ✨ ⭐ 🌟 🔥 💥 💫 💤 💬 ✅ ❌ ❗ ❓ ⚠️ 🚫 🔴 🟡 🟢 🔵 🎉 🎊 🎁 🏆 🥇 🔔'],
-  ['Makanan dan alam', '☕ 🍵 🥤 🧋 🍚 🍜 🍲 🍛 🍗 🍔 🍟 🍕 🌮 🍳 🥐 🍞 🍩 🍪 🎂 🍫 🍎 🍌 🍉 🥭 🥥 🌶️ 🌞 🌙 🌈 ☁️ 🌧️ ⚡ 🌱 🌹 🌻 🐱 🐶 🐔 🐟 🦋'],
-  ['Kerja dan perjalanan', '💻 🖥️ 🖨️ ⌨️ 🖱️ 📱 ☎️ 📷 🎧 🎤 📧 📦 📁 📄 📊 📈 📉 📌 📎 ✏️ 📝 📅 ⏰ ⏳ 🔍 🔒 🔑 🔧 🔨 ⚙️ 💡 💰 💳 🧾 🏠 🏢 🏭 🚗 🏍️ 🚚 ✈️ ⚽ 🎮 🎵'],
-];
 const recent = () => (localStorage.emoji ? localStorage.emoji.split(' ') : []);
-const emojiHtml = () => [['Terakhir dipakai', recent().join(' ')], ...EMOJI].filter(([, list]) => list).map(([title, list]) =>
-  `<h3>${title}</h3><div class="emojis">${list.split(' ').map((c) => `<button type="button" data-act="putEmoji" data-id="${esc(c)}">${esc(c)}</button>`).join('')}</div>`).join('');
+const emojiGroups = (q) => (q ? [['Hasil pencarian', findEmoji(q)]] : [['Terakhir dipakai', recent()], ...EMOJI.map(([title, list]) => [title, list.map(([c]) => c)])]);
+const emojiListHtml = (q) => emojiGroups(q).filter(([, list]) => list.length).map(([title, list]) =>
+  `<h3>${title}</h3><div class="emojis">${list.map((c) => `<button type="button" data-act="putEmoji" data-id="${esc(c)}">${esc(c)}</button>`).join('')}</div>`).join('')
+  || '<p class="none">Tidak ada emoji yang cocok. Coba kata lain, misalnya "senang" atau "makan".</p>';
+const emojiHtml = () => `<div class="emoji-search"><input type="search" id="emoji-search" placeholder="Cari emoji, misalnya ketawa" aria-label="Cari emoji" autocomplete="off"></div><div id="emoji-list">${emojiListHtml('')}</div>`;
 
 const gifsHtml = (list) => `<div class="picker-head"><h3>GIF saya</h3><button type="button" class="btn quiet" data-act="pickGifs">Tambah GIF dari PC</button></div>
   ${list.length ? `<div class="gifs">${list.map((h) => `<span><button type="button" data-act="sendGif" data-id="${h}" aria-label="Kirim GIF"><img alt="" data-media="${h}" data-from=""></button>
@@ -64,6 +83,7 @@ async function showPicker(kind) {
   $('#picker').hidden = !kind;
   $('#picker').scrollTop = same ? top : 0;
   if (atEnd) list.scrollTop = list.scrollHeight;
+  if (kind === 'emoji') $('#emoji-search').focus();
 }
 const isOpen = (kind) => picker === kind && $('#picker') && !$('#picker').hidden;
 
@@ -80,7 +100,7 @@ const MEDIA_ACTIONS = {
   },
   sendGif: async (hash) => {
     showPicker('');
-    await invoke('send', { peer: state.chat, text: `${GIF_TEXT}${hash}]` });
+    await sendText(state.chat, `${GIF_TEXT}${hash}]`);
     $('#messages').scrollTop = $('#messages').scrollHeight;
   },
   pickGifs: async () => { try { await invoke('pick_gifs'); } finally { await showPicker('gif'); } },
@@ -89,6 +109,17 @@ const MEDIA_ACTIONS = {
   pickPhoto: () => $('#photo-file').click(),
   dropPhoto: () => savePhoto([]),
 };
+document.addEventListener('input', (e) => {
+  if (e.target.id !== 'emoji-search') return;
+  $('#emoji-list').innerHTML = emojiListHtml(e.target.value.trim());
+  $('#picker').scrollTop = 0;
+});
+// Enter memasukkan hasil pertama.
+document.addEventListener('keydown', (e) => {
+  if (e.target.id !== 'emoji-search' || e.key !== 'Enter' || !e.target.value.trim()) return;
+  e.preventDefault();
+  $('#emoji-list button')?.click();
+});
 document.addEventListener('pointerdown', (e) => {
   if (picker && !e.target.closest('#picker, #composer')) showPicker('');
 });
@@ -110,7 +141,7 @@ async function savePhoto(data) {
   toast(data.length ? 'Foto profil disimpan' : 'Foto profil dihapus');
 }
 // Diambil bagian tengahnya dan dikecilkan, jadi foto sebesar apa pun ringan dikirim.
-async function usePhoto(file) {
+async function cropPhoto(file) {
   const image = await createImageBitmap(file).catch(() => { throw new Error('File ini bukan gambar yang bisa dibuka.'); });
   const side = Math.min(image.width, image.height);
   const canvas = Object.assign(document.createElement('canvas'), { width: 320, height: 320 });
@@ -121,5 +152,6 @@ async function usePhoto(file) {
   g.drawImage(image, (image.width - side) / 2, (image.height - side) / 2, side, side, 0, 0, 320, 320);
   image.close();
   const blob = await new Promise((done) => { canvas.toBlob(done, 'image/jpeg', 0.88); });
-  await savePhoto([...new Uint8Array(await blob.arrayBuffer())]);
+  return [...new Uint8Array(await blob.arrayBuffer())];
 }
+const usePhoto = async (file) => savePhoto(await cropPhoto(file));

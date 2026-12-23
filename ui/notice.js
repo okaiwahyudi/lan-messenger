@@ -6,7 +6,7 @@ let lastSound = 0;
 
 async function show(sound) {
   const all = await invoke('notices');
-  list.innerHTML = all.map((n) => `<li><div class="card">
+  list.innerHTML = all.map((n) => `<li><div class="card ${n.ping ? 'ping' : ''}">
     <header><strong>${esc(n.name)}</strong>${n.count > 1 ? `<b>${n.count} pesan</b>` : ''}</header>
     <p>${esc(n.text)}</p>
     <footer><button class="open" data-act="notice_open" data-peer="${esc(n.peer)}">Buka chat</button>

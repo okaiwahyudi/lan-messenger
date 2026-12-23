@@ -46,7 +46,7 @@ pub fn kind(name: &str) -> Option<(&'static str, &'static str)> {
 pub struct Budget(Mutex<HashMap<String, (Option<Instant>, u64)>>);
 
 impl Budget {
-    fn take(&self, peer: &str, size: u64) -> bool {
+    pub(crate) fn take(&self, peer: &str, size: u64) -> bool {
         let mut all = self.0.lock().unwrap();
         let b = all.entry(peer.into()).or_default();
         if b.0.is_none_or(|t| t.elapsed() > AUTO_WINDOW) {
@@ -69,11 +69,11 @@ impl Node {
         self.store.set("auto_media", if on { "on" } else { "off" }).map_err(|e| e.to_string())
     }
 
-    /// Tawaran baru dari `peer`: gambar dan video kecil langsung diterima.
-    pub(crate) fn auto_accept(&self, peer: &str, uid: &str, name: &str, size: u64) {
-        if self.auto_media() && kind(name).is_some() && size <= AUTO_MAX && self.budget.take(peer, size) {
+    /// Tawaran baru dari `from`: gambar dan video kecil langsung diterima.
+    pub(crate) fn auto_accept(&self, from: &str, chat: &str, uid: &str, name: &str, size: u64) {
+        if self.auto_media() && kind(name).is_some() && size <= AUTO_MAX && self.budget.take(from, size) {
             // Jika gagal, tombol Terima tetap ada.
-            let _ = self.accept_file(peer, uid);
+            let _ = self.accept_file(chat, uid);
         }
     }
 
@@ -119,10 +119,30 @@ pub fn drafts(app: &AppHandle, paths: Vec<PathBuf>) -> Vec<Draft> {
     }).collect()
 }
 
+/// Gambar dari clipboard. Isinya dikirim mentah, namanya di header.
+#[tauri::command]
+pub async fn save_paste(node: tauri::State<'_, Arc<Node>>, request: tauri::ipc::Request<'_>) -> Result<PathBuf, String> {
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else { return Err("Gambar tidak bisa ditempel.".into()) };
+    let name = request.headers().get("name").and_then(|v| v.to_str().ok()).map(percent).unwrap_or_default();
+    node.save_paste(&name, data)
+}
+
+/// Kebalikan dari encodeURIComponent.
+fn percent(s: &str) -> String {
+    let (b, mut out, mut i) = (s.as_bytes(), vec![], 0);
+    while i < b.len() {
+        let code = (b[i] == b'%').then(|| b.get(i + 1..i + 3)).flatten().and_then(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok());
+        out.push(code.unwrap_or(b[i]));
+        i += if code.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 fn find(app: &AppHandle, path: &str) -> Option<PathBuf> {
     let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
     match parts[..] {
         ["f", peer, uid, me] => app.try_state::<Arc<Node>>()?.preview_path(peer, uid, me == "true"),
+        ["m", hash] => app.try_state::<Arc<Node>>()?.media_file(hash),
         ["d", n] => app.state::<Drafts>().0.lock().unwrap().1.get(&n.parse().ok()?).cloned(),
         _ => None,
     }
@@ -140,7 +160,8 @@ fn range(text: &str, size: u64) -> Option<(u64, u64)> {
 }
 
 fn answer(path: &Path, want: Option<&str>) -> io::Result<Response<Vec<u8>>> {
-    let mime = kind(&path.to_string_lossy()).ok_or(io::ErrorKind::Unsupported)?.1;
+    // Isi folder media bernama hash, tanpa ekstensi.
+    let mime = kind(&path.to_string_lossy()).map(|k| k.1).or_else(|| crate::media::image_kind_of(path).map(|k| k.0)).ok_or(io::ErrorKind::Unsupported)?;
     let mut file = File::open(path)?;
     let size = file.metadata()?.len();
     let mut r = Response::builder()

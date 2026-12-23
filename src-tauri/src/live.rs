@@ -5,12 +5,17 @@ use crate::{
     link::Wire,
     node::{Event, Node},
 };
-use std::{collections::HashMap, sync::{Arc, Mutex}, time::Duration};
+use std::{collections::HashMap, sync::{Arc, Mutex}, time::{Duration, Instant}};
 use windows::Media::{
     Control::{GlobalSystemMediaTransportControlsSessionManager as Manager, GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status},
     MediaPlaybackType,
 };
 
+/// Pesan biasa dengan isi ini menggetarkan layar penerima. Sama dengan PING di live.js.
+pub const PING: &str = "PING!!!";
+const PING_EVERY: Duration = Duration::from_secs(10);
+/// Sedikit lebih longgar di penerima, karena jaringan bisa tersendat.
+const PING_HEARD: Duration = Duration::from_secs(8);
 const MAX_SONG: usize = 120;
 const LOOK_EVERY: Duration = Duration::from_secs(3);
 /// Judul video di browser bukan lagu, dan bisa bersifat pribadi.
@@ -21,6 +26,8 @@ pub struct Live {
     /// Lagu di PC ini. Kosong jika tidak ada atau tidak dibagikan.
     song: Mutex<String>,
     songs: Mutex<HashMap<String, String>>,
+    /// PING terakhir, per arah dan percakapan.
+    pings: Mutex<HashMap<String, Instant>>,
 }
 
 fn tidy(s: &str) -> String {
@@ -50,6 +57,30 @@ impl Node {
         }
         let chat = if group.is_empty() { from.into() } else { group };
         (self.notify)(Event::Typing { from: from.into(), chat, on });
+    }
+
+    /* ---------- PING ---------- */
+
+    /// Sisa detik sebelum boleh lagi, atau 0 dan langsung dicatat.
+    fn ping_wait(&self, key: String, every: Duration) -> u64 {
+        let mut pings = self.live.pings.lock().unwrap();
+        if let Some(left) = pings.get(&key).and_then(|t| every.checked_sub(t.elapsed())).filter(|d| !d.is_zero()) {
+            return left.as_secs() + 1;
+        }
+        pings.insert(key, Instant::now());
+        0
+    }
+
+    pub(crate) fn may_ping(&self, chat: &str, text: &str) -> Result<(), String> {
+        match if text == PING { self.ping_wait(format!("out:{chat}"), PING_EVERY) } else { 0 } {
+            0 => Ok(()),
+            n => Err(format!("Tunggu {n} detik sebelum PING lagi.")),
+        }
+    }
+
+    /// Benar jika pesan masuk ini harus menggetarkan layar.
+    pub(crate) fn on_ping(&self, from: &str, chat: &str, text: &str) -> bool {
+        text == PING && self.ping_wait(format!("in:{from}:{chat}"), PING_HEARD) == 0
     }
 
     /* ---------- Lagu ---------- */

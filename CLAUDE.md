@@ -6,7 +6,7 @@ Pemilik proyek masih baru memakai GitHub. Jawab dalam Bahasa Indonesia, ringkas.
 Tahap 1 (penemuan, chat), 2 (telepon, auto answer), 3 (file), dan 4 (video call,
 berbagi layar, notifikasi, bar kecil,
 chat saat panggilan) selesai dan lulus uji
-beberapa jendela di satu PC. Chat grup (teks) juga selesai dan lulus uji yang sama. Belum pernah diuji di dua PC berbeda (firewall, VLAN).
+beberapa jendela di satu PC. Chat grup juga selesai dan lulus uji yang sama. Belum pernah diuji di dua PC berbeda (firewall, VLAN).
 
 - `ui/`: tampilan HTML/CSS/JS tanpa build. Bicara ke Rust lewat `invoke`.
 - `ui/call.js`: telepon, video call, berbagi layar lewat WebRTC, tanpa STUN; sinyal lewat `Wire::Call`.
@@ -21,6 +21,20 @@ beberapa jendela di satu PC. Chat grup (teks) juga selesai dan lulus uji yang sa
   `%APPDATA%/.../media/<hash BLAKE3>`; yang dikirim hanya hash-nya, lalu penerima meminta isinya (`Want`,
   `Media`, potongan). GIF adalah pesan teks biasa berakhiran `[gif:<hash>]` supaya jalan juga di grup,
   antrean offline, dan terbaca di versi lama. `gifs/` berisi GIF awal buatan sendiri.
+- Foto di grup juga pesan teks (`[foto:<hash>]`), isinya lewat jalur media yang sama sampai 25 MB. Foto grup
+  (`GroupPhoto`) dikabarkan pengelola setiap kali tersambung, supaya PC yang baru diperbarui juga mendapatnya.
+- `ui/reply.js`: balas pesan. `Quote` ikut dikirim bersama pesan; penerima memakai isi pesan aslinya jika punya.
+- `src-tauri/src/changes.rs` + `ui/menu.js`: edit, hapus, reaksi, teruskan. Perubahan (`Wire::Change`) mengantre di tabel
+  `changes` sampai dijawab; hanya penulis pesan yang boleh mengedit dan menghapus untuk semua. Pesan yang dihapus tetap
+  punya baris (`gone`: 1 untuk semua, 2 di PC ini saja) supaya kiriman ulang tidak muncul lagi.
+- `ui/find.js`: cari isi chat dan pengumuman. Pengumuman adalah pesan biasa ke tiap orang, dicatat di tabel `announce`.
+- File di grup: `GroupMsg.file`. `files.peer` = ID grup, tetapi isinya diminta ke pengirim pesan; di pengirim statusnya
+  tetap `shared` karena tiap anggota mengambil sendiri.
+- `ui/voice.js`: pesan suara adalah file `Pesan suara <waktu> (<lama>).webm`. `ui/shot.js`: screenshot dan coret.
+  Fungsi yang dipanggil dari pengamat DOM di `media.js` hanya boleh mengganti isi jika berubah, kalau tidak jendela macet.
+- PING adalah pesan teks biasa berisi `PING!!!` (`live.rs`), dibatasi 10 detik di pengirim dan 8 detik di penerima.
+- `ui/emoji.js`: daftar emoji dan kata pencariannya.
+- Gambar yang ditempel disimpan di `%APPDATA%/.../tempel`; yang tidak jadi dikirim dihapus saat aplikasi dibuka.
 - `src-tauri/src/preview.rs` + `ui/preview.js`: foto dan video di chat. Tampilan membacanya lewat protokol
   `lihat`, yang hanya membuka gambar/video yang tercatat di chat atau baru dipilih untuk dikirim.
 - `src-tauri/src/live.rs` + `ui/live.js`: "sedang mengetik" dan lagu yang sedang didengar (dari kontrol media
@@ -75,7 +89,7 @@ beberapa jendela di satu PC. Chat grup (teks) juga selesai dan lulus uji yang sa
 - Chat saat panggilan memakai halaman chat yang sama (kelas `call-chat`), bukan salinan.
 - `additionalBrowserArgs` di `tauri.conf.json` wajib: suara tanpa klik dan alamat IP
   asli di WebRTC (tanpa itu auto answer gagal).
-- Grup: hanya pengelola yang mengubah anggota, dan penerima hanya percaya daftar dari pengelola
+- Grup: hanya pengelola yang mengubah anggota, nama, dan foto, dan penerima hanya percaya daftar dari pengelola
   yang dikenalnya. Jika pengelola keluar, grup diteruskan ke anggota lain. PC versi 0.3.0 ke
   bawah tidak menampilkan grup sampai diperbarui. Grup tidak memicu pengingat belum dibalas.
 - Jangan memanggil `notify` saat memegang kunci `groups`: notifikasi menunggu utas utama.
@@ -93,7 +107,7 @@ beberapa jendela di satu PC. Chat grup (teks) juga selesai dan lulus uji yang sa
 4. Video call, berbagi layar, notifikasi (selesai)
 5. Setup dan tombol Update (selesai)
 6. Chat grup, teks saja (selesai)
-7. File dan panggilan grup
+7. File selain foto dan panggilan grup
 
 ## Kebiasaan
 `git pull` sebelum mulai, `git push` sebelum selesai.

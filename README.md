@@ -17,8 +17,10 @@ pesan tertunda untuk PC yang sedang offline, telepon, auto answer khusus dari
 PC utama, berbagi file yang bisa dilanjutkan jika terputus, video call, berbagi
 layar, notifikasi mencolok dengan bunyi pilihan, pengingat pesan yang belum dibalas,
 kartu panggilan masuk dan video kecil di atas program lain, tombol pintas, chat saat panggilan, chat grup, foto profil,
-emoji dan GIF, foto dan video yang langsung tampil, tanda sedang mengetik,
-lagu yang sedang didengar, serta Setup dengan tombol Update. Belum ada: file dan panggilan grup.
+balas pesan, emoji dan GIF, PING!!!, foto dan video yang langsung tampil, tanda sedang mengetik,
+lagu yang sedang didengar, serta Setup dengan tombol Update. Pesan bisa diedit, dihapus,
+diberi reaksi, diteruskan, dan dicari; ada pesan suara, screenshot dengan coretan, pengumuman ke semua orang, dan
+file di grup. Belum ada: panggilan grup.
 
 Internet hanya dipakai untuk memeriksa dan mengunduh update dari GitHub.
 

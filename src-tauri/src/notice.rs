@@ -1,7 +1,7 @@
 //! Notifikasi pesan: kotak mencolok di pojok layar yang tetap ada sampai dibuka atau ditutup,
 //! dan pengingat yang membuka aplikasi jika pesan belum dibalas.
 
-use crate::{call_window::in_call, in_use, node::Node};
+use crate::{call_window::in_call, in_use, live::PING, node::Node};
 use serde::Serialize;
 use std::{
     collections::HashMap,
@@ -24,6 +24,7 @@ pub struct Notice {
     name: String,
     text: String,
     count: usize,
+    ping: bool,
 }
 
 #[derive(Default)]
@@ -35,9 +36,9 @@ pub struct Notices {
     window: Mutex<()>,
 }
 
-fn merge(list: &mut Vec<Notice>, peer: String, name: String, text: String) {
+fn merge(list: &mut Vec<Notice>, peer: String, name: String, text: String, ping: bool) {
     let count = list.iter().position(|n| n.peer == peer).map_or(0, |i| list.remove(i).count) + 1;
-    list.insert(0, Notice { peer, name, text: text.chars().take(200).collect(), count });
+    list.insert(0, Notice { peer, name, text: text.chars().take(200).collect(), count, ping });
     list.truncate(MAX_CARDS);
 }
 
@@ -54,13 +55,18 @@ fn state(app: &AppHandle) -> State<'_, Notices> {
 }
 
 /// Dipanggil untuk setiap pesan masuk.
-pub fn message(app: &AppHandle, peer: String, name: String, text: String, remind: bool) {
+pub fn message(app: &AppHandle, peer: String, name: String, text: String, remind: bool, ping: bool) {
     let s = state(app);
     if remind {
         s.waiting.lock().unwrap().entry(peer.clone()).or_insert_with(Instant::now);
     }
     let Some(w) = app.get_webview_window("main") else { return };
-    if in_use(&w) {
+    let used = in_use(&w);
+    if ping {
+        // Jika tidak sedang dipakai, bunyinya dari kotak notifikasi.
+        let _ = app.emit_to("main", "ping", serde_json::json!({ "peer": peer, "sound": used && !in_call(app) }));
+    }
+    if used {
         return;
     }
     let _ = w.request_user_attention(Some(UserAttentionType::Critical));
@@ -68,7 +74,7 @@ pub fn message(app: &AppHandle, peer: String, name: String, text: String, remind
     if mode == "off" {
         return;
     }
-    merge(&mut s.list.lock().unwrap(), peer, name, if mode == "full" { text } else { "Pesan baru".into() });
+    merge(&mut s.list.lock().unwrap(), peer, name, if mode == "full" { text } else if ping { PING.into() } else { "Pesan baru".into() }, ping);
     let app = app.clone();
     std::thread::spawn(move || {
         if let Err(e) = show(&app) {
@@ -86,6 +92,14 @@ pub fn seen(app: &AppHandle, peer: &str) {
         let _ = show(&app);
         let _ = app.emit_to("notice", "notice", false);
     });
+}
+
+/// Pesannya dihapus pengirim: isinya tidak boleh tetap terbaca di kotak notifikasi.
+pub fn removed(app: &AppHandle, peer: &str) {
+    if let Some(n) = state(app).list.lock().unwrap().iter_mut().find(|n| n.peer == peer) {
+        (n.text, n.ping) = (crate::changes::GONE.into(), false);
+    }
+    let _ = app.emit_to("notice", "notice", false);
 }
 
 pub fn replied(app: &AppHandle, peer: &str) {
@@ -199,7 +213,7 @@ mod tests {
     fn pesan_digabung_per_orang() {
         let mut l = vec![];
         for (p, t) in [("a", "1"), ("b", "2"), ("a", "3"), ("c", "4"), ("d", "5")] {
-            merge(&mut l, p.into(), p.to_uppercase(), t.into());
+            merge(&mut l, p.into(), p.to_uppercase(), t.into(), false);
         }
         let got: Vec<_> = l.iter().map(|n| (n.peer.as_str(), n.text.as_str(), n.count)).collect();
         assert_eq!(got, [("d", "5", 1), ("c", "4", 1), ("a", "3", 2)]);

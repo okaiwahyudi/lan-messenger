@@ -3,12 +3,14 @@
 //! (ukuran), lalu potongan lewat jalur lambat yang sama dengan file.
 
 use crate::{
+    files::{free_path, safe_name},
     link::{Out, Res, Wire},
     node::{Event, Link, Node},
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
+    io::Read,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -22,6 +24,10 @@ pub const MAX_GIF: usize = 8 * 1024 * 1024;
 const PATIENCE: Duration = Duration::from_secs(20);
 /// Kalimat ini yang terlihat di versi 0.4.3 ke bawah. Harus sama dengan GIF_TEXT di media.js.
 const GIF_TEXT: &str = "[GIF] Perbarui LAN Messenger untuk melihatnya. [gif:";
+
+/// Foto di grup adalah pesan teks seperti GIF. Harus sama dengan PHOTO_TEXT di media.js.
+const PHOTO_TEXT: &str = "[Foto] Perbarui LAN Messenger untuk melihatnya. [foto:";
+const MAX_IMAGE: usize = crate::preview::AUTO_MAX as usize;
 
 const STARTER: [&[u8]; 8] = [
     include_bytes!("../gifs/oke.gif"), include_bytes!("../gifs/makasih.gif"), include_bytes!("../gifs/haha.gif"), include_bytes!("../gifs/siap.gif"),
@@ -41,11 +47,13 @@ struct Asked {
 pub struct Media {
     dir: PathBuf,
     asked: Mutex<HashMap<Uuid, Asked>>,
+    /// Yang sedang dikirim: nomor koneksi dan kunci isinya.
+    sending: Arc<Mutex<HashSet<(u64, Uuid)>>>,
 }
 
 impl Media {
     pub fn new(dir: PathBuf) -> Self {
-        Media { dir, asked: Default::default() }
+        Media { dir, asked: Default::default(), sending: Default::default() }
     }
 
     /// Hash dari PC lain menjadi nama file, jadi bentuknya harus diperiksa dulu.
@@ -78,6 +86,24 @@ fn is_jpeg(data: &[u8]) -> bool {
     data.starts_with(&[0xff, 0xd8, 0xff])
 }
 
+/// Jenis gambar menurut isinya, bukan namanya: jenis isi dan ekstensinya.
+pub fn image_kind(data: &[u8]) -> Option<(&'static str, &'static str)> {
+    Some(match data {
+        d if is_jpeg(d) => ("image/jpeg", "jpg"),
+        d if is_gif(d) => ("image/gif", "gif"),
+        d if d.starts_with(b"\x89PNG\r\n\x1a\n") => ("image/png", "png"),
+        d if d.starts_with(b"RIFF") && d.get(8..12) == Some(b"WEBP") => ("image/webp", "webp"),
+        d if d.starts_with(b"BM") => ("image/bmp", "bmp"),
+        _ => return None,
+    })
+}
+
+pub fn image_kind_of(path: &Path) -> Option<(&'static str, &'static str)> {
+    let mut head = Vec::new();
+    fs::File::open(path).ok()?.take(16).read_to_end(&mut head).ok()?;
+    image_kind(&head)
+}
+
 /// Kunci potongan: 16 byte pertama dari hash.
 fn key(hash: &str) -> Option<Uuid> {
     is_hash(hash).then(|| Uuid::parse_str(&hash[..32]).ok()).flatten()
@@ -88,9 +114,18 @@ pub fn gif_of(text: &str) -> Option<&str> {
     text.strip_prefix(GIF_TEXT)?.strip_suffix(']').filter(|h| is_hash(h))
 }
 
+pub fn photo_of(text: &str) -> Option<&str> {
+    text.strip_prefix(PHOTO_TEXT)?.strip_suffix(']').filter(|h| is_hash(h))
+}
+
 /// Teks untuk notifikasi.
 pub fn preview(text: &str) -> &str {
-    if gif_of(text).is_some() { "Mengirim GIF" } else { text }
+    if gif_of(text).is_some() { "Mengirim GIF" } else if photo_of(text).is_some() { "Mengirim foto" } else { text }
+}
+
+/// Teks untuk kutipan.
+pub fn short(text: &str) -> &str {
+    if gif_of(text).is_some() { "GIF" } else if photo_of(text).is_some() { "Foto" } else { text }
 }
 
 impl Node {
@@ -100,16 +135,132 @@ impl Node {
 
     /// Kosong berarti menghapus foto.
     pub fn set_photo(&self, data: &[u8]) -> Result<(), String> {
-        let hash = if data.is_empty() {
-            String::new()
-        } else if data.len() > MAX_PHOTO || !is_jpeg(data) {
-            return Err("Foto tidak bisa dipakai.".into());
-        } else {
-            self.media.save(data).map_err(|e| format!("Foto tidak bisa disimpan: {e}"))?
-        };
+        let hash = self.keep_photo(data)?;
         self.store.set("photo", &hash).map_err(|e| e.to_string())?;
         self.hello_all();
         Ok(())
+    }
+
+    fn keep_photo(&self, data: &[u8]) -> Result<String, String> {
+        if data.is_empty() {
+            Ok(String::new())
+        } else if data.len() > MAX_PHOTO || !is_jpeg(data) {
+            Err("Foto tidak bisa dipakai.".into())
+        } else {
+            self.media.save(data).map_err(|e| format!("Foto tidak bisa disimpan: {e}"))
+        }
+    }
+
+    /* ---------- Foto grup ---------- */
+
+    /// None berarti belum pernah diketahui: jangan dikabarkan, supaya tidak menghapus foto di PC lain.
+    pub fn group_photo(&self, group: &str) -> Option<String> {
+        self.store.get(&format!("gphoto:{group}")).ok().flatten()
+    }
+
+    pub fn set_group_photo(&self, group: &str, data: &[u8]) -> Result<(), String> {
+        let one = self.groups.lock().unwrap();
+        let g = self.managed(group)?;
+        let hash = self.keep_photo(data)?;
+        self.store.set(&format!("gphoto:{group}"), &hash).map_err(|e| e.to_string())?;
+        for id in g.others(&self.id) {
+            self.post(&id, Wire::GroupPhoto { group: group.into(), photo: hash.clone() });
+        }
+        drop(one);
+        (self.notify)(Event::Changed);
+        Ok(())
+    }
+
+    /// Diulang setiap kali tersambung, jadi PC yang baru diperbarui juga mendapatnya.
+    pub(crate) fn tell_group_photos(&self, id: &str) {
+        for g in self.store.groups_with(id).unwrap_or_default().into_iter().filter(|g| g.owner == self.id) {
+            if let Some(photo) = self.group_photo(&g.id) {
+                self.post(id, Wire::GroupPhoto { group: g.id, photo });
+            }
+        }
+    }
+
+    pub(crate) fn on_group_photo(&self, from: &str, group: &str, photo: &str) -> Res<()> {
+        let from_boss = self.store.group(group)?.is_some_and(|g| g.state == "in" && g.owner == from);
+        if from_boss && (photo.is_empty() || is_hash(photo)) {
+            self.store.set(&format!("gphoto:{group}"), photo)?;
+            self.want(from, photo, MAX_PHOTO);
+        }
+        Ok(())
+    }
+
+    /* ---------- Foto di grup ---------- */
+
+    pub fn send_photo(&self, group: &str, path: &Path, re: Option<&str>) -> Result<(), String> {
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let size = fs::metadata(path).map_err(|_| format!("{name} tidak bisa dibaca."))?.len();
+        if size > MAX_IMAGE as u64 {
+            return Err(format!("{name} terlalu besar. Paling besar 25 MB di grup."));
+        }
+        let data = fs::read(path).map_err(|_| format!("{name} tidak bisa dibaca."))?;
+        if image_kind(&data).is_none() {
+            return Err(format!("{name} bukan foto. Di grup baru bisa mengirim foto."));
+        }
+        let hash = self.media.save(&data).map_err(|e| format!("Foto tidak bisa disimpan: {e}"))?;
+        self.reply(group, &format!("{PHOTO_TEXT}{hash}]"), re)
+    }
+
+    pub(crate) fn want_photo(&self, from: &str, text: &str) {
+        if let Some(hash) = photo_of(text) {
+            self.want(from, hash, MAX_IMAGE);
+        }
+    }
+
+    /// Foto yang terputus di tengah jalan diminta lagi saat pengirimnya kembali.
+    pub(crate) fn missing_photos(&self, id: &str) {
+        if self.auto_media() {
+            for text in self.store.recent_texts(id, 20).unwrap_or_default() {
+                self.want_photo(id, &text);
+            }
+        }
+    }
+
+    pub fn media_file(&self, hash: &str) -> Option<PathBuf> {
+        self.media.path(hash).filter(|p| p.exists())
+    }
+
+    /// Benar jika fotonya sudah ada di PC ini. Jika belum dan `ask`, diminta ke pengirimnya.
+    pub fn photo_ready(&self, from: &str, hash: &str, ask: bool) -> bool {
+        let ready = self.media_file(hash).is_some();
+        if !ready && ask {
+            self.want(from, hash, MAX_IMAGE);
+        }
+        ready
+    }
+
+    /// Menyalin foto dari chat ke folder penyimpanan file.
+    pub fn save_photo(&self, hash: &str, name: &str) -> Result<PathBuf, String> {
+        let from = self.media_file(hash).ok_or("Foto ini belum selesai diunduh.")?;
+        let ext = image_kind_of(&from).ok_or("Foto ini tidak bisa dibaca.")?.1;
+        let dir = self.folder();
+        fs::create_dir_all(&dir).map_err(|e| format!("Folder penyimpanan tidak bisa dipakai: {e}"))?;
+        let to = free_path(&dir, &safe_name(&format!("{name}.{ext}")));
+        fs::copy(from, &to).map_err(|e| format!("Foto tidak bisa disimpan: {e}"))?;
+        Ok(to)
+    }
+
+    /* ---------- Gambar yang ditempel ---------- */
+
+    pub fn save_paste(&self, name: &str, data: &[u8]) -> Result<PathBuf, String> {
+        let fail = |e: std::io::Error| format!("Gambar tidak bisa ditempel: {e}");
+        fs::create_dir_all(&self.pastes).map_err(fail)?;
+        let path = free_path(&self.pastes, &safe_name(name));
+        fs::write(&path, data).map_err(fail)?;
+        Ok(path)
+    }
+
+    /// Yang tidak jadi dikirim dihapus saat aplikasi dibuka.
+    pub fn clean_pastes(&self) {
+        for f in fs::read_dir(&self.pastes).into_iter().flatten().flatten() {
+            if self.store.has_path(&f.path().to_string_lossy()).is_ok_and(|used| !used) {
+                let _ = fs::remove_file(f.path());
+            }
+        }
     }
 
     /// Isi foto atau GIF. Jika belum ada di sini, diminta ke `from` dan tampil belakangan.
@@ -136,13 +287,28 @@ impl Node {
 
     pub(crate) fn on_want(&self, hash: String, link: &Link) {
         let (Some(path), Some(uid)) = (self.media.path(&hash), key(&hash)) else { return };
-        let bulk = link.bulk.clone();
+        let (bulk, sending, job) = (link.bulk.clone(), self.media.sending.clone(), (link.no, uid));
+        // Diminta dua kali di koneksi yang sama: yang sedang berjalan sudah cukup.
+        if !sending.lock().unwrap().insert(job) {
+            return;
+        }
         tokio::task::spawn_blocking(move || {
-            let Ok(data) = fs::read(path) else { return };
-            let mut sent = bulk.blocking_send(Out::Wire(Wire::Media { hash, size: data.len() as u64 })).is_ok();
-            for (i, part) in data.chunks(CHUNK).enumerate() {
-                sent = sent && bulk.blocking_send(Out::Chunk { uid, offset: (i * CHUNK) as u64, data: part.to_vec() }).is_ok();
-            }
+            // Dibaca sepotong-sepotong: satu foto bisa dikirim ke banyak anggota sekaligus.
+            let _ = (|| -> Res<()> {
+                let mut file = fs::File::open(path)?;
+                let size = file.metadata()?.len();
+                bulk.blocking_send(Out::Wire(Wire::Media { hash, size }))?;
+                let mut offset = 0;
+                while offset < size {
+                    let mut data = vec![0; CHUNK.min((size - offset) as usize)];
+                    file.read_exact(&mut data)?;
+                    let n = data.len() as u64;
+                    bulk.blocking_send(Out::Chunk { uid, offset, data })?;
+                    offset += n;
+                }
+                Ok(())
+            })();
+            sending.lock().unwrap().remove(&job);
         });
     }
 
@@ -151,7 +317,8 @@ impl Node {
         let mut asked = self.media.asked.lock().unwrap();
         // Hanya yang benar-benar diminta, dari orang yang diminta.
         let Some(a) = asked.get_mut(&k).filter(|a| a.hash == hash && a.from == from) else { return };
-        if size == 0 || size > a.max as u64 {
+        let paid = a.max < MAX_IMAGE || self.budget.take(from, size);
+        if size == 0 || size > a.max as u64 || !paid {
             // Tetap tercatat sampai kedaluwarsa, supaya tidak langsung diminta lagi.
             a.size = None;
             return;
@@ -175,7 +342,7 @@ impl Node {
         }
         let a = asked.remove(&uid).unwrap();
         drop(asked);
-        let ok = (is_gif(&a.data) || is_jpeg(&a.data)) && blake3::hash(&a.data).to_hex().as_str() == a.hash;
+        let ok = image_kind(&a.data).is_some() && blake3::hash(&a.data).to_hex().as_str() == a.hash;
         if ok && self.media.save(&a.data).is_ok() {
             (self.notify)(Event::Changed);
         }

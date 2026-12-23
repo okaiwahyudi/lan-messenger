@@ -7,12 +7,13 @@
 //! datang, GroupSync meminta semua anggota mengirim lagi yang masih tertunda.
 
 use crate::{
+    files::{safe_name, sending},
     media::{gif_of, preview, MAX_GIF},
     link::{Res, Wire},
     node::{clean, now, Event, Link, Node, MAX_TEXT},
-    store::{Group, Member, Message},
+    store::{FileInfo, FileRec, Group, Member, Message, Quote},
 };
-use std::collections::HashSet;
+use std::{collections::HashSet, path::Path};
 use uuid::Uuid;
 
 /// Daftar anggota harus muat dalam satu bingkai (64 KB).
@@ -32,11 +33,11 @@ fn text<E: ToString>(e: E) -> String {
 }
 
 impl Group {
-    fn has(&self, id: &str) -> bool {
+    pub(crate) fn has(&self, id: &str) -> bool {
         self.members.iter().any(|m| m.id == id)
     }
     /// Semua anggota selain `me`.
-    fn others(&self, me: &str) -> Vec<String> {
+    pub(crate) fn others(&self, me: &str) -> Vec<String> {
         self.members.iter().filter(|m| m.id != me).map(|m| m.id.clone()).collect()
     }
     fn wire(self) -> Wire {
@@ -45,6 +46,14 @@ impl Group {
             members: self.members.into_iter().map(|m| (m.id, m.name)).collect(),
         }
     }
+}
+
+fn group_wire(group: String, m: Message) -> Wire {
+    let (text, file) = match m.file {
+        Some(f) => (format!("[File] {}. Perbarui LAN Messenger untuk membukanya.", m.text), Some((m.text, f.size))),
+        None => (m.text, None),
+    };
+    Wire::GroupMsg { group, uid: m.uid, text, ts: m.ts, re: m.re, file }
 }
 
 impl Node {
@@ -80,6 +89,26 @@ impl Node {
         Ok(())
     }
 
+    pub fn rename_group(&self, group: &str, name: &str) -> Result<(), String> {
+        let name = clean(name);
+        if name.is_empty() {
+            return Err("Nama grup tidak boleh kosong.".into());
+        }
+        let one = self.groups.lock().unwrap();
+        let mut g = self.managed(group)?;
+        if g.name == name {
+            return Ok(());
+        }
+        g.name = name;
+        g.rev += 1;
+        let others = g.others(&self.id);
+        self.store.save_group(&g, &others, false, &[format!("Anda mengganti nama grup menjadi \"{}\"", g.name)], now()).map_err(text)?;
+        self.push(&others);
+        drop(one);
+        (self.notify)(Event::Changed);
+        Ok(())
+    }
+
     pub fn remove_member(&self, group: &str, member: &str) -> Result<(), String> {
         let _one = self.groups.lock().unwrap();
         let g = self.managed(group)?;
@@ -100,25 +129,42 @@ impl Node {
         Ok(())
     }
 
-    pub(crate) fn send_group(&self, group: &str, body: &str) -> Result<(), String> {
+    pub(crate) fn send_group(&self, group: &str, body: &str, re: Option<Quote>, file: Option<(&Path, u64)>) -> Result<(), String> {
         let one = self.groups.lock().unwrap();
         let g = self.store.group(group).map_err(text)?.filter(|g| g.state == "in").ok_or("Anda bukan anggota grup ini lagi.")?;
-        let m = Message::new(Uuid::new_v4().to_string(), true, body.into(), now(), "sent");
+        let mut m = Message::new(Uuid::new_v4().to_string(), true, body.into(), now(), "sent");
+        m.re = re;
         let to = g.others(&self.id);
-        self.store.add_group_message(group, &m, &to).map_err(text)?;
+        let rec = file.map(|(path, size)| {
+            m.file = Some(FileInfo { size, state: "shared".into() });
+            FileRec { state: "shared".into(), ..FileRec::new(group, true, &m.uid, body, size, &path.to_string_lossy()) }
+        });
+        self.store.add_group_message(group, &m, &to, rec.as_ref()).map_err(text)?;
         for id in to {
-            self.post(&id, Wire::GroupMsg { group: group.into(), uid: m.uid.clone(), text: m.text.clone(), ts: m.ts });
+            self.post(&id, group_wire(group.into(), m.clone()));
         }
         drop(one);
         (self.notify)(Event::Changed);
         Ok(())
     }
 
+    pub fn muted(&self, group: &str) -> bool {
+        self.store.get(&format!("mute:{group}")).ok().flatten().as_deref() == Some("1")
+    }
+
+    /// Hanya berlaku di PC ini. Pesannya tetap masuk, tanpa notifikasi dan bunyi.
+    pub fn mute_group(&self, group: &str, on: bool) -> Result<(), String> {
+        self.store.group(group).map_err(text)?.ok_or("Grup tidak ditemukan.")?;
+        self.store.set(&format!("mute:{group}"), if on { "1" } else { "0" }).map_err(text)?;
+        (self.notify)(Event::Changed);
+        Ok(())
+    }
+
     /* ---------- Perubahan anggota. Pemanggil memegang kunci `groups`. ---------- */
 
-    fn managed(&self, group: &str) -> Result<Group, String> {
+    pub(crate) fn managed(&self, group: &str) -> Result<Group, String> {
         let g = self.store.group(group).map_err(text)?.filter(|g| g.state == "in").ok_or("Anda bukan anggota grup ini lagi.")?;
-        if g.owner == self.id { Ok(g) } else { Err("Hanya pengelola grup yang bisa mengubah anggota.".into()) }
+        if g.owner == self.id { Ok(g) } else { Err("Hanya pengelola yang bisa mengubah grup.".into()) }
     }
 
     /// Menambahkan kontak ke daftar. Mengembalikan nama yang benar-benar baru.
@@ -227,6 +273,9 @@ impl Node {
             Some(_) if leaving => {}
             Some(_) if !mine => notes.push("Anda dikeluarkan dari grup".into()),
             Some(o) => {
+                if g.name != o.name {
+                    notes.push(format!("{boss} mengganti nama grup menjadi \"{}\"", g.name));
+                }
                 notes.extend(g.members.iter().filter(|m| !o.has(&m.id)).map(|m| format!("{boss} menambahkan {}", self.member_name(&g, &m.id))));
                 notes.extend(o.members.iter().filter(|m| !g.has(&m.id)).map(|m| format!("{} keluar dari grup", self.member_name(o, &m.id))));
                 if g.owner == self.id {
@@ -257,7 +306,7 @@ impl Node {
             // Notifikasi menyentuh jendela di utas utama, yang mungkin sedang menunggu kunci ini.
             drop(one);
             if old.is_none() {
-                (self.notify)(Event::NewMessage { peer: g.id, name: g.name, text: notes.remove(0), remind: false });
+                (self.notify)(Event::NewMessage { peer: g.id, name: g.name, text: notes.remove(0), remind: false, ping: false });
             }
         }
         Ok(())
@@ -276,21 +325,43 @@ impl Node {
         Ok(())
     }
 
-    pub(crate) fn on_group_msg(&self, from: &str, group: String, uid: String, body: String, ts: i64, link: &Link) -> Res<()> {
+    pub(crate) fn on_group_msg(&self, from: &str, group: String, uid: String, body: String, ts: i64, re: Option<Quote>, file: Option<(String, u64)>, link: &Link) -> Res<()> {
         if uid.len() > 64 || body.chars().count() > MAX_TEXT {
             return Err("pesan grup tidak sah".into());
+        }
+        if file.as_ref().is_some_and(|(_, size)| *size > i64::MAX as u64 || Uuid::parse_str(&uid).map_or(true, |u| u.to_string() != uid)) {
+            return Err("file grup tidak sah".into());
         }
         let Some(g) = self.store.group(&group)?.filter(|g| g.state == "in" && g.has(from)) else { return Ok(()) };
         let mut m = Message::new(uid.clone(), false, body, ts.min(now()), "new");
         m.sender = from.into();
-        let fresh = self.store.add_message(&group, &m)?;
-        link.reply(Wire::GroupGot { group, uid });
+        m.re = re.and_then(|q| self.check_quote(&group, q));
+        let file = file.map(|(name, size)| (safe_name(&name), size));
+        let fresh = match &file {
+            Some((name, size)) => {
+                m.text = name.clone();
+                self.store.add_file(&m, &FileRec::new(&group, false, &uid, name, *size, ""))?
+            }
+            None => self.store.add_message(&group, &m)?,
+        };
+        link.reply(Wire::GroupGot { group: group.clone(), uid: uid.clone() });
         if fresh {
+            if let Some((name, size)) = &file {
+                self.auto_accept(from, &group, &uid, name, *size);
+            }
             if let Some(hash) = gif_of(&m.text) {
                 self.want(from, hash, MAX_GIF);
             }
-            let text = format!("{}: {}", self.member_name(&g, from), preview(&m.text));
-            (self.notify)(Event::NewMessage { peer: g.id, name: g.name, text, remind: false });
+            if self.auto_media() && file.is_none() {
+                self.want_photo(from, &m.text);
+            }
+            if self.muted(&g.id) {
+                return Ok(());
+            }
+            let ping = self.on_ping(from, &g.id, &m.text);
+            let what = if file.is_some() { sending(&m.text) } else { preview(&m.text).into() };
+            let text = format!("{}: {what}", self.member_name(&g, from));
+            (self.notify)(Event::NewMessage { peer: g.id, name: g.name, text, remind: false, ping });
         }
         Ok(())
     }
@@ -306,10 +377,12 @@ impl Node {
         for group in self.store.groups_leaving(id).unwrap_or_default() {
             self.post(id, Wire::GroupLeave { group });
         }
+        self.tell_group_photos(id);
         for (group, m) in self.store.group_waiting(id).unwrap_or_default() {
-            self.post(id, Wire::GroupMsg { group, uid: m.uid, text: m.text, ts: m.ts });
+            self.post(id, group_wire(group, m));
         }
         self.group_receipts(id);
+        self.flush_changes(id);
     }
 
     /// Memberi tahu pengirim bahwa pesannya sudah dibaca. `id` boleh grup atau pengirimnya.
@@ -323,17 +396,17 @@ impl Node {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::node::tests::{addr, node, until, Dir};
     use std::{sync::Arc, time::Duration};
     use tokio::time::sleep;
 
-    async fn meet(a: &Arc<Node>, b: &Arc<Node>) {
+    pub(crate) async fn meet(a: &Arc<Node>, b: &Arc<Node>) {
         a.dial(addr(b), None).await.unwrap();
         until("online", || a.online(&b.id) && b.online(&a.id)).await;
     }
-    fn known(a: &Node, b: &Node, name: &str) {
+    pub(crate) fn known(a: &Node, b: &Node, name: &str) {
         a.store.save_contact(&b.id, name, "PC", "127.0.0.1", 0).unwrap();
     }
     fn state(n: &Node, g: &str) -> String {
@@ -343,7 +416,7 @@ mod tests {
         n.store.group(g).unwrap().map_or(0, |g| g.members.len())
     }
     /// Isi percakapan tanpa catatan grup.
-    fn texts(n: &Node, g: &str) -> Vec<String> {
+    pub(crate) fn texts(n: &Node, g: &str) -> Vec<String> {
         n.messages(g).unwrap().into_iter().filter(|m| m.status != "note").map(|m| m.text).collect()
     }
     fn tally(n: &Node, g: &str) -> (i64, i64, i64) {
@@ -351,7 +424,7 @@ mod tests {
         (t.got, t.read, t.total)
     }
     /// Tiga PC yang saling tersambung dan satu grup buatan A.
-    async fn three(d: &[Dir; 3]) -> ([Arc<Node>; 3], String) {
+    pub(crate) async fn three(d: &[Dir; 3]) -> ([Arc<Node>; 3], String) {
         let n = [node(&d[0]).await, node(&d[1]).await, node(&d[2]).await];
         for (x, name) in n.iter().zip(["Ani", "Budi", "Cici"]) {
             x.set_name(name).unwrap();
@@ -363,7 +436,7 @@ mod tests {
         until("grup sampai", || n.iter().all(|x| size(x, &g) == 3)).await;
         (n, g)
     }
-    fn dirs() -> [Dir; 3] {
+    pub(crate) fn dirs() -> [Dir; 3] {
         [Dir::new(), Dir::new(), Dir::new()]
     }
 
@@ -432,6 +505,7 @@ mod tests {
         let d = dirs();
         let ([a, b, c], g) = three(&d).await;
         assert!(b.remove_member(&g, &c.id).is_err());
+        assert!(b.rename_group(&g, "Lain").is_err() && a.rename_group(&g, " ").is_err());
         assert!(b.add_members(&g, &[c.id.clone()]).is_err());
         assert!(a.remove_member(&g, &a.id).is_err());
 
@@ -444,7 +518,7 @@ mod tests {
         let e = Dir::new();
         let e = (node(&e).await, e);
         meet(&e.0, &c).await;
-        e.0.post(&c.id, Wire::GroupMsg { group: g.clone(), uid: "x".into(), text: "spam".into(), ts: 0 });
+        e.0.post(&c.id, Wire::GroupMsg { group: g.clone(), uid: "x".into(), text: "spam".into(), ts: 0, re: None, file: None });
         b.send(&g, "asli").unwrap();
         until("pesan asli", || texts(&c, &g) == ["asli"]).await;
         sleep(Duration::from_millis(200)).await;
@@ -531,6 +605,151 @@ mod tests {
         assert!(matches!(serde_json::from_str("{\"t\":\"masadepan\",\"x\":1}").unwrap(), Wire::Unknown));
     }
 
+    #[tokio::test]
+    async fn nama_grup_berganti_di_semua_pc() {
+        let d = dirs();
+        let ([a, b, c], g) = three(&d).await;
+        a.rename_group(&g, " Gudang ").unwrap();
+        for n in [&b, &c] {
+            until("nama baru", || n.store.group(&g).unwrap().unwrap().name == "Gudang").await;
+            assert_eq!(n.messages(&g).unwrap().last().unwrap().text, "Ani mengganti nama grup menjadi \"Gudang\"");
+        }
+        // Nama yang sama tidak membuat catatan baru.
+        a.rename_group(&g, "Gudang").unwrap();
+        assert_eq!(a.store.group(&g).unwrap().unwrap().rev, 2);
+    }
+
+    fn png(n: u8, len: usize) -> Vec<u8> {
+        [&b"\x89PNG\r\n\x1a\n"[..], &vec![n; len]].concat()
+    }
+
+    #[tokio::test]
+    async fn foto_di_grup_sampai_ke_semua() {
+        let d = dirs();
+        let ([a, b, c], g) = three(&d).await;
+        let file = d[0].0.join("rak.png");
+        std::fs::write(&file, png(1, 3_000_000)).unwrap();
+        a.send_photo(&g, &file, None).unwrap();
+        until("pesan sampai", || texts(&b, &g).len() == 1 && texts(&c, &g).len() == 1).await;
+        let hash = crate::media::photo_of(&texts(&b, &g)[0]).unwrap().to_string();
+        for n in [&b, &c] {
+            until("isi sampai", || n.media_file(&hash).is_some_and(|p| std::fs::read(p).unwrap() == png(1, 3_000_000))).await;
+        }
+        let saved = b.save_photo(&hash, "Foto Tim").unwrap();
+        assert_eq!(saved.file_name().unwrap(), "Foto Tim.png");
+        // Bukan foto, walau namanya foto.
+        std::fs::write(&file, "teks").unwrap();
+        assert!(a.send_photo(&g, &file, None).is_err());
+        // Penerimaan otomatis dimatikan: baru diambil saat diminta.
+        c.set_auto_media(false).unwrap();
+        std::fs::write(&file, png(2, 1000)).unwrap();
+        a.send_photo(&g, &file, None).unwrap();
+        until("foto kedua", || texts(&c, &g).len() == 2 && texts(&b, &g).len() == 2).await;
+        let hash = crate::media::photo_of(&texts(&c, &g)[1]).unwrap().to_string();
+        until("B otomatis", || b.media_file(&hash).is_some()).await;
+        sleep(Duration::from_millis(200)).await;
+        assert!(!c.photo_ready(&a.id, &hash, false));
+        c.photo_ready(&a.id, &hash, true);
+        until("C setelah diminta", || c.media_file(&hash).is_some()).await;
+    }
+
+    #[tokio::test]
+    async fn foto_grup_hanya_dari_pengelola() {
+        let d = dirs();
+        let ([a, b, c], g) = three(&d).await;
+        let jpg = |n: u8| [&[0xff, 0xd8, 0xff][..], &vec![n; 5000]].concat();
+        assert!(b.set_group_photo(&g, &jpg(1)).is_err());
+        a.set_group_photo(&g, &jpg(1)).unwrap();
+        let shown = |n: &Node| n.snapshot().unwrap().groups[0].photo.clone();
+        let hash = shown(&a);
+        for n in [&b, &c] {
+            until("foto grup", || shown(n) == hash && n.media_file(&hash).is_some()).await;
+        }
+        // Anggota biasa tidak didengar.
+        b.post(&c.id, Wire::GroupPhoto { group: g.clone(), photo: "0".repeat(64) });
+        b.send(&g, "sesudah").unwrap();
+        until("pesan", || texts(&c, &g).len() == 1).await;
+        assert_eq!(shown(&c), hash);
+        // PC yang lupa (baru diperbarui) mendapatnya lagi saat pengelola mengabari.
+        c.store.set(&format!("gphoto:{g}"), "").unwrap();
+        a.flush_groups(&c.id);
+        until("dikabari lagi", || shown(&c) == hash).await;
+        a.set_group_photo(&g, &[]).unwrap();
+        until("dihapus", || shown(&b).is_empty() && shown(&c).is_empty()).await;
+    }
+
+    #[tokio::test]
+    async fn balasan_membawa_kutipan_yang_benar() {
+        let d = dirs();
+        let ([a, b, c], g) = three(&d).await;
+        a.send(&g, "rapat jam berapa?").unwrap();
+        until("sampai", || texts(&b, &g).len() == 1 && texts(&c, &g).len() == 1).await;
+        let uid = b.messages(&g).unwrap().last().unwrap().uid.clone();
+        b.reply(&g, "jam 8", Some(&uid)).unwrap();
+        until("balasan", || texts(&c, &g).len() == 2).await;
+        let q = c.messages(&g).unwrap().last().unwrap().re.clone().unwrap();
+        assert_eq!(q, Quote { uid: uid.clone(), from: a.id.clone(), text: "rapat jam berapa?".into() });
+        // Kutipan palsu untuk pesan yang ada di sini diganti dengan isi aslinya.
+        let fake = Quote { uid: uid.clone(), from: c.id.clone(), text: "bohong".into() };
+        assert_eq!(c.check_quote(&g, fake), Some(q));
+        // Chat biasa, dua arah, juga jika pesan aslinya tidak ada di penerima.
+        a.send(&b.id, "halo").unwrap();
+        until("halo", || b.messages(&a.id).unwrap().len() == 1).await;
+        b.reply(&a.id, "hai", Some(&b.messages(&a.id).unwrap()[0].uid)).unwrap();
+        until("hai", || a.messages(&b.id).unwrap().len() == 2).await;
+        assert_eq!(a.messages(&b.id).unwrap()[1].re.as_ref().unwrap().from, a.id);
+        let gone = Quote { uid: "x".into(), from: a.id.clone(), text: "lama\u{7}".into() };
+        assert_eq!(c.check_quote(&g, gone).unwrap().text, "lama");
+        // Pesan dari versi lama tidak punya kutipan.
+        assert!(matches!(serde_json::from_str("{\"t\":\"msg\",\"uid\":\"1\",\"text\":\"a\",\"ts\":1}").unwrap(), Wire::Msg { re: None, .. }));
+    }
+
+    #[tokio::test]
+    async fn ping_dibatasi_dan_grup_bisa_dibisukan() {
+        use std::sync::Mutex;
+        let (da, db) = (Dir::new(), Dir::new());
+        let a = node(&da).await;
+        let heard = Arc::new(Mutex::new(vec![]));
+        let h = heard.clone();
+        let b = Node::start(&db.0, std::net::Ipv4Addr::LOCALHOST, false, db.0.join("terima"), move |e| {
+            if let Event::NewMessage { text, ping, .. } = e {
+                h.lock().unwrap().push((text, ping));
+            }
+        }).await.unwrap();
+        meet(&a, &b).await;
+        let last = || heard.lock().unwrap().last().cloned().unwrap_or_default();
+        a.send(&b.id, "PING!!!").unwrap();
+        until("PING", || last() == ("PING!!!".into(), true)).await;
+        assert!(a.send(&b.id, "PING!!!").unwrap_err().contains("detik"));
+        a.send(&b.id, "biasa").unwrap();
+        until("biasa", || last() == ("biasa".into(), false)).await;
+
+        let g = a.create_group("Tim", &[b.id.clone()]).unwrap();
+        until("grup", || size(&b, &g) == 2).await;
+        b.mute_group(&g, true).unwrap();
+        a.send(&g, "PING!!!").unwrap();
+        a.send(&g, "senyap").unwrap();
+        until("tetap masuk", || texts(&b, &g).len() == 2).await;
+        assert!(!heard.lock().unwrap().iter().any(|(t, _)| t.contains("senyap") || t.contains(": PING")));
+        assert!(b.snapshot().unwrap().groups[0].muted);
+        b.mute_group(&g, false).unwrap();
+        a.send(&g, "bunyi").unwrap();
+        until("berbunyi lagi", || last().0.ends_with(": bunyi")).await;
+    }
+
+    #[tokio::test]
+    async fn tempelan_yang_tidak_dikirim_dibersihkan() {
+        let d = Dir::new();
+        let a = node(&d).await;
+        a.store.save_contact(&"b".repeat(64), "Budi", "PC", "127.0.0.1", 0).unwrap();
+        let sent = a.save_paste("..\\Gambar 1.png", &png(1, 9)).unwrap();
+        let left = a.save_paste("Gambar 1.png", &png(2, 9)).unwrap();
+        assert!(sent.starts_with(&a.pastes) && sent != left);
+        a.send_file(&"b".repeat(64), &sent).unwrap();
+        a.clean_pastes();
+        assert!(sent.exists() && !left.exists());
+    }
+
     #[test]
     fn database_versi_lama_tetap_terbaca() {
         let d = Dir::new();
@@ -547,7 +766,7 @@ mod tests {
         .unwrap();
         drop(c);
         let s = crate::store::Store::open(&p).unwrap();
-        assert_eq!(s.messages("p").unwrap()[0].text, "pesan lama");
+        assert_eq!(s.messages("p", None).unwrap()[0].text, "pesan lama");
         let c = &s.contacts().unwrap()[0];
         assert_eq!((c.unread, c.order, c.last.as_ref().unwrap().ts), (1, 1, 5));
         assert!(s.groups().unwrap().is_empty());

@@ -3,6 +3,7 @@
 //! ID sebuah PC adalah kunci publiknya. Jabat tangan membuktikan bahwa lawan
 //! bicara benar-benar memegang kunci rahasia untuk ID itu.
 
+use crate::store::Quote;
 use serde::{Deserialize, Serialize};
 use snow::{Builder, StatelessTransportState};
 use std::{error::Error, sync::Arc, time::Duration};
@@ -28,7 +29,7 @@ const TAG: usize = 16;
 pub enum Wire {
     /// `photo`: hash foto profil, kosong jika tidak ada.
     Hello { name: String, pc: String, #[serde(default)] photo: String },
-    Msg { uid: String, text: String, ts: i64 },
+    Msg { uid: String, text: String, ts: i64, #[serde(default, skip_serializing_if = "Option::is_none")] re: Option<Quote> },
     Ack { uid: String },
     Read { uid: String },
     /// Tawaran file. Isinya baru dikirim setelah penerima meminta dengan Get.
@@ -45,7 +46,17 @@ pub enum Wire {
     GroupLeave { group: String },
     /// Meminta lawan mengirim lagi urusan grup yang masih tertunda.
     GroupSync,
-    GroupMsg { group: String, uid: String, text: String, ts: i64 },
+    /// `file`: nama dan ukuran file. `text` lalu hanya keterangan untuk versi lama.
+    GroupMsg {
+        group: String, uid: String, text: String, ts: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")] re: Option<Quote>,
+        #[serde(default, skip_serializing_if = "Option::is_none")] file: Option<(String, u64)>,
+    },
+    /// Pesan `uid` diedit ("edit"), dihapus ("del"), atau diberi reaksi ("react"). `group` kosong untuk chat biasa.
+    Change { id: String, group: String, uid: String, kind: String, text: String },
+    ChangeGot { id: String },
+    /// Hash foto grup dari pengelolanya, dikirim setiap kali tersambung. Kosong berarti tidak ada.
+    GroupPhoto { group: String, photo: String },
     GroupGot { group: String, uid: String },
     GroupRead { group: String, uid: String },
     /// Alamat PC lain yang sedang tersambung dengan pengirim: kode identitas dan alamatnya.

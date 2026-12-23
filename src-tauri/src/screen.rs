@@ -60,7 +60,7 @@ fn fit(w: i32, h: i32, limit: (i32, i32)) -> (i32, i32) {
     (even(w), even(h))
 }
 
-fn grab(a: Area, limit: (i32, i32)) -> Result<Image, String> {
+fn grab(a: Area, limit: (i32, i32), cursor: bool) -> Result<Image, String> {
     let (w, h) = fit(a.w, a.h, limit);
     let mut bgrx = vec![0u8; (w * h * 4) as usize];
     // Semua objek GDI dilepas lagi di akhir blok, juga jika pengambilannya gagal.
@@ -88,7 +88,9 @@ fn grab(a: Area, limit: (i32, i32)) -> Result<Image, String> {
                 StretchBlt(mem, 0, 0, w, h, screen, a.x, a.y, a.w, a.h, SRCCOPY) != 0
             };
             if done {
-                draw_cursor(mem, a, w as f64 / a.w as f64);
+                if cursor {
+                    draw_cursor(mem, a, w as f64 / a.w as f64);
+                }
                 GdiFlush();
                 std::ptr::copy_nonoverlapping(bits as *const u8, bgrx.as_mut_ptr(), bgrx.len());
             }
@@ -176,8 +178,39 @@ pub async fn screens(window: WebviewWindow) -> Result<Vec<Screen>, String> {
 pub async fn screen_thumb(window: WebviewWindow, id: String) -> Result<Response, String> {
     allowed(window.app_handle())?;
     let a = area(&window, &id)?;
-    let img = tauri::async_runtime::spawn_blocking(move || grab(a, THUMB)).await.map_err(|e| e.to_string())??;
+    let img = tauri::async_runtime::spawn_blocking(move || grab(a, THUMB, true)).await.map_err(|e| e.to_string())??;
     Ok(Response::new(pack(&img)))
+}
+
+/// Satu gambar layar utuh sebagai BMP, untuk dicoret dan dikirim. Jendela kita sendiri tidak ikut terambil.
+/// `id` kosong berarti layar tempat jendela ini berada.
+#[tauri::command]
+pub async fn screenshot(window: WebviewWindow, id: String) -> Result<Response, String> {
+    let id = match id.is_empty() {
+        true => window.current_monitor().map_err(|e| e.to_string())?.map(|m| key(&m)).ok_or("Layar tidak ditemukan.")?,
+        false => id,
+    };
+    let a = area(&window, &id)?;
+    window.set_content_protected(true).map_err(|e| e.to_string())?;
+    let img = tauri::async_runtime::spawn_blocking(move || {
+        // Windows perlu beberapa gambar layar sebelum jendelanya benar-benar tidak ikut.
+        std::thread::sleep(Duration::from_millis(200));
+        grab(a, (i32::MAX, i32::MAX), false)
+    })
+    .await;
+    let _ = window.set_content_protected(false);
+    Ok(Response::new(bmp(&img.map_err(|e| e.to_string())??)))
+}
+
+fn bmp(img: &Image) -> Vec<u8> {
+    let size = 54 + img.bgrx.len() as u32;
+    let mut out = Vec::with_capacity(size as usize);
+    out.extend(b"BM");
+    for n in [size, 0, 54, 40, img.w as u32, (-(img.h as i32)) as u32, 1 | 32 << 16, 0, img.bgrx.len() as u32, 0, 0, 0, 0] {
+        out.extend(n.to_le_bytes());
+    }
+    out.extend(&img.bgrx);
+    out
 }
 
 /// Gambar berikutnya. Menunggu selama layar tidak berubah, supaya PC tidak terbebani.
@@ -194,7 +227,7 @@ pub async fn screen_frame(window: WebviewWindow, id: String) -> Result<Response,
                 std::thread::sleep(FRAME.saturating_sub(at.elapsed()));
             }
             let start = Instant::now();
-            let img = grab(a, LIMIT)?;
+            let img = grab(a, LIMIT, true)?;
             if let Some((at, old)) = &*last {
                 if at.elapsed() < IDLE && (old.w, old.h) == (img.w, img.h) && old.bgrx == img.bgrx {
                     std::thread::sleep(FRAME);
@@ -236,7 +269,7 @@ mod tests {
     #[test]
     fn layar_bisa_diambil() {
         let t = Instant::now();
-        let img = grab(Area { x: 0, y: 0, w: 640, h: 480 }, THUMB).unwrap();
+        let img = grab(Area { x: 0, y: 0, w: 640, h: 480 }, THUMB, true).unwrap();
         assert_eq!((img.w, img.h, img.bgrx.len()), (266, 200, 266 * 200 * 4));
         assert!(t.elapsed() < Duration::from_secs(1));
     }

@@ -84,6 +84,7 @@ input::placeholder { color: var(--soft); }
 .net { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--line); }
 .net > i { width: 9px; height: 9px; border-radius: 50%; background: var(--green); }
 .net small { display: block; }
+.net > span { flex: 1; min-width: 0; }
 
 .room { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .room-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
@@ -344,7 +345,7 @@ kbd { padding: 1px 7px; border: 1px solid var(--line); border-bottom-width: 2px;
 @keyframes dot { 0%, 60%, 100% { opacity: .25; } 30% { opacity: 1; } }
 .msg > .dots { gap: 5px; margin: 6px 0; color: var(--soft); }
 .msg > .dots i { width: 8px; height: 8px; }
-.grow > .song { display: flex; align-items: center; gap: 5px; color: light-dark(#7a3f9d, #d3a4f2); }
+.grow > .song, .net .song { display: flex; align-items: center; gap: 5px; color: light-dark(#7a3f9d, #d3a4f2); }
 .song span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .song svg { width: 13px; height: 13px; }
 @media (prefers-reduced-motion: reduce) { .dots i, .ringing .avatar.big { animation: none; } }

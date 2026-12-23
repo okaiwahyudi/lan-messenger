@@ -155,7 +155,7 @@ function messageParts(p) {
 function updateChat(toBottom) {
   put($('#chat-list'), chatListHtml());
   const online = state.people.filter((p) => p.online).length;
-  $('#net').innerHTML = `<i class="${online ? 'on' : ''}"></i><span>${online} orang online<small>${state.me.ip === '-' ? 'Tidak ada jaringan' : `IP Anda ${esc(state.me.ip)}`}</small></span>`;
+  $('#net').innerHTML = `<i class="${online ? 'on' : ''}"></i><span>${online} orang online<small>${state.me.ip === '-' ? 'Tidak ada jaringan' : `IP Anda ${esc(state.me.ip)}`}</small>${songHtml(state.me.song)}</span>`;
   const p = state.chat && chatWith(state.chat);
   if (!p) return;
   put($('#room-head'), `<span class="back">${iconBtn('close', '', 'back', 'Kembali')}</span>${p.members ? groupHeadHtml(p) : `${avatar(p)}

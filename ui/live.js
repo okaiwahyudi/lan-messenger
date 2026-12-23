@@ -1,0 +1,48 @@
+// "Sedang mengetik" dan lagu yang sedang didengar. Memakai $, esc, icon, state, invoke, person dari app.js.
+
+/* ---------- Mengetik ---------- */
+const typers = new Map(); // percakapan -> Map(orang -> pengatur waktu)
+const TYPING_LASTS = 7000;
+function onTyping({ from, chat, on }) {
+  const who = typers.get(chat) ?? new Map();
+  clearTimeout(who.get(from));
+  who.delete(from);
+  // Kabar berhenti bisa saja tidak sampai, jadi hilang sendiri.
+  if (on) who.set(from, setTimeout(() => onTyping({ from, chat, on: false }), TYPING_LASTS));
+  typers.set(chat, who);
+  if (state.page === 'chat') updateChat();
+}
+const typing = (p) => [...(typers.get(p.id)?.keys() ?? [])].filter((id) => person(id)?.online);
+const DOTS = '<b class="dots" aria-hidden="true"><i></i><i></i><i></i></b>';
+function typingHtml(p) {
+  const who = typing(p);
+  if (!who.length) return '';
+  const text = !p.members ? 'sedang mengetik' : who.length > 1 ? `${who.length} orang sedang mengetik` : `${memberName(p, who[0])} sedang mengetik`;
+  return `<small class="typing">${esc(text)}${DOTS}</small>`;
+}
+
+let told = null; // { chat, at, stop } selama lawan menganggap kita mengetik
+function tellTyping(on) {
+  if (told && (!on || told.chat !== state.chat)) {
+    clearTimeout(told.stop);
+    invoke('typing', { chat: told.chat, on: false }).catch(() => {});
+    told = null;
+  }
+  if (!on || !state.chat) return;
+  if (!told || Date.now() - told.at > 3000) {
+    invoke('typing', { chat: state.chat, on: true }).catch(() => {});
+    told = { ...told, chat: state.chat, at: Date.now() };
+  }
+  clearTimeout(told.stop);
+  told.stop = setTimeout(() => tellTyping(false), 5000);
+}
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'text') tellTyping(!!e.target.value.trim());
+});
+
+/* ---------- Lagu ---------- */
+const songHtml = (song) => (song ? `<small class="song" title="${esc(song)}">${icon('note')}<span>${esc(song)}</span></small>` : '');
+const mySong = () => {
+  if (state.me.share_song === 'off') return '';
+  return state.me.song ? `Terlihat orang lain sekarang: ${state.me.song}` : 'Tidak ada lagu yang sedang diputar.';
+};

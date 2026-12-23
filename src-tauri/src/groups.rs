@@ -7,6 +7,7 @@
 //! datang, GroupSync meminta semua anggota mengirim lagi yang masih tertunda.
 
 use crate::{
+    media::{gif_of, preview, MAX_GIF},
     link::{Res, Wire},
     node::{clean, now, Event, Link, Node, MAX_TEXT},
     store::{Group, Member, Message},
@@ -285,7 +286,10 @@ impl Node {
         let fresh = self.store.add_message(&group, &m)?;
         link.reply(Wire::GroupGot { group, uid });
         if fresh {
-            let text = format!("{}: {}", self.member_name(&g, from), m.text);
+            if let Some(hash) = gif_of(&m.text) {
+                self.want(from, hash, MAX_GIF);
+            }
+            let text = format!("{}: {}", self.member_name(&g, from), preview(&m.text));
             (self.notify)(Event::NewMessage { peer: g.id, name: g.name, text, remind: false });
         }
         Ok(())
@@ -407,6 +411,8 @@ mod tests {
     async fn pesan_menunggu_sampai_daftar_anggota_datang() {
         let d = dirs();
         let (a, b, c) = (node(&d[0]).await, node(&d[1]).await, node(&d[2]).await);
+        // B belum bisa memperkenalkan A dan C, jadi keduanya bertemu belakangan.
+        b.old.store(true, std::sync::atomic::Ordering::Relaxed);
         known(&a, &c, "Cici");
         meet(&a, &b).await;
         let g = a.create_group("Tim", &[b.id.clone(), c.id.clone()]).unwrap();

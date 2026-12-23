@@ -16,7 +16,9 @@ Sudah bisa: menemukan PC lain secara otomatis dan chat terenkripsi, termasuk
 pesan tertunda untuk PC yang sedang offline, telepon, auto answer khusus dari
 PC utama, berbagi file yang bisa dilanjutkan jika terputus, video call, berbagi
 layar, notifikasi mencolok dengan bunyi pilihan, pengingat pesan yang belum dibalas,
-panggilan dalam bar kecil dengan tombol pintas, chat saat panggilan, chat grup, serta Setup dengan tombol Update. Belum ada: file dan panggilan grup.
+kartu panggilan masuk dan video kecil di atas program lain, tombol pintas, chat saat panggilan, chat grup, foto profil,
+emoji dan GIF, foto dan video yang langsung tampil, tanda sedang mengetik,
+lagu yang sedang didengar, serta Setup dengan tombol Update. Belum ada: file dan panggilan grup.
 
 Internet hanya dipakai untuk memeriksa dan mengunduh update dari GitHub.
 

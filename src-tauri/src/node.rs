@@ -7,6 +7,8 @@ use crate::{
     files::Transfers,
     groups::is_group,
     link::{self, handshake, Out, Res, Wire},
+    live::Live,
+    media::{gif_of, is_hash, preview, Media, MAX_GIF, MAX_PHOTO},
     store::{Call, Contact, FileRec, Group, Member, Message, Store},
     upstream,
 };
@@ -27,14 +29,35 @@ use tokio::{
     time::{interval, sleep, timeout},
 };
 
-pub const UDP_PORT: u16 = 47800;
-pub const TCP_PORT: u16 = 47801;
+/// Uji otomatis memakai port lain, supaya PC uji tidak masuk ke kontak orang sungguhan.
+fn test_ports() -> u16 {
+    static N: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+    *N.get_or_init(|| {
+        let set = std::env::var_os("LANMSG_DATA_DIR").and(std::env::var("LANMSG_UJI_PORT").ok());
+        set.and_then(|v| v.parse().ok()).unwrap_or(0)
+    })
+}
+fn udp_port() -> u16 {
+    47800 + test_ports()
+}
+fn tcp_port() -> u16 {
+    47801 + test_ports()
+}
 pub const MAX_TEXT: usize = 4000;
 const MAX_NAME: usize = 40;
 
 const BEACON_EVERY: Duration = Duration::from_secs(3);
 /// Jeda bertanya ke jaringan di atas router sendiri.
 const ASK_EVERY: Duration = Duration::from_secs(60);
+/// Jeda mencoba alamat terakhir kontak yang offline.
+const RETRY_EVERY: Duration = Duration::from_secs(15);
+/// Kontak yang lebih lama tidak terlihat tidak dicoba lagi: alamatnya mungkin sudah milik orang lain.
+const RETRY_DAYS: i64 = 30;
+/// Jeda mencari di sekitar alamat lama kontak, dan berapa kelompok 254 alamat sekali jalan.
+const SEARCH_EVERY: Duration = Duration::from_secs(300);
+const SEARCH_NETS: usize = 4;
+/// Jumlah alamat dalam satu kiriman `Peers`.
+const PEERS: usize = 200;
 const PING_EVERY: Duration = Duration::from_secs(5);
 /// Tanpa kabar selama ini, koneksi dianggap putus.
 const SILENCE: Duration = Duration::from_secs(16);
@@ -47,6 +70,8 @@ pub enum Event {
     NewMessage { peer: String, name: String, text: String, remind: bool },
     Call(CallSignal),
     Progress { peer: String, uid: String, me: bool, done: u64 },
+    /// `chat`: percakapan tempatnya tampil, orang atau grup.
+    Typing { from: String, chat: String, on: bool },
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -64,7 +89,8 @@ const MAX_SDP: usize = 30_000;
 
 struct Conn {
     no: u64,
-    ip: IpAddr,
+    /// Alamat untuk menghubungi PC ini, bukan port sementara dari koneksi masuk.
+    addr: SocketAddr,
     tx: mpsc::UnboundedSender<Wire>,
 }
 
@@ -75,6 +101,33 @@ pub(crate) struct Link {
     tx: mpsc::UnboundedSender<Wire>,
     /// Jalur lambat untuk isi file. Chat dan sinyal telepon selalu didahulukan.
     pub(crate) bulk: mpsc::Sender<Out>,
+}
+
+/// Alamat dari kontak hanya dipercaya jika mengarah ke aplikasi ini di jaringan lokal.
+fn is_lan(addr: &SocketAddr) -> bool {
+    matches!(addr.ip(), IpAddr::V4(ip) if ip.is_private()) && addr.port() == tcp_port()
+}
+
+/// Alamat di sekitar `known` (yang terbaru dilihat di depan). `own`: IP dan netmask PC ini.
+/// Jaringan sendiri sudah terjangkau siaran. Kelompok alamat yang berbeda (misalnya 192.168 saat
+/// berada di jaringan 10.x) berarti tempat lain, seperti rumah, jadi tidak dicari.
+///
+/// Jaringan di kantor yang sama biasanya sama lebarnya, jadi jaringan /23 atau /22 dicari seluruhnya.
+fn nearby(known: &[Ipv4Addr], own: &[(Ipv4Addr, Ipv4Addr)]) -> Vec<Ipv4Addr> {
+    let wide = own.iter().filter(|(o, _)| o.is_private()).map(|(_, m)| u32::from(*m).count_ones()).filter(|n| (22..=24).contains(n)).min().unwrap_or(24);
+    let blocks = 1u8 << (24 - wide);
+    let beside = (0..blocks).flat_map(|n| known.iter().map(move |ip| { let [a, b, c, d] = ip.octets(); Ipv4Addr::new(a, b, c ^ n, d) }));
+    let mut nets: Vec<[u8; 3]> = vec![];
+    for ip in beside {
+        let [a, b, c, _] = ip.octets();
+        let same_net = own.iter().any(|(o, mask)| u32::from(*o) & u32::from(*mask) == u32::from(ip) & u32::from(*mask));
+        let same_place = own.iter().any(|(o, _)| o.is_private() && o.octets()[0] == a);
+        if ip.is_private() && same_place && !same_net && !nets.contains(&[a, b, c]) {
+            nets.push([a, b, c]);
+        }
+    }
+    nets.truncate(SEARCH_NETS);
+    nets.iter().flat_map(|&[a, b, c]| (1..=254).map(move |d| Ipv4Addr::new(a, b, c, d))).collect()
 }
 
 impl Link {
@@ -111,6 +164,12 @@ pub struct Me {
     pub notify: String,
     /// Menit sebelum aplikasi terbuka karena pesan belum dibalas. 0 berarti mati.
     pub remind: u64,
+    pub search: bool,
+    pub photo: String,
+    pub auto_media: bool,
+    /// off, music, atau all.
+    pub share_song: String,
+    pub song: String,
 }
 
 #[derive(Serialize)]
@@ -126,12 +185,20 @@ pub struct Node {
     port: u16,
     pub(crate) store: Store,
     pub(crate) transfers: Transfers,
+    pub(crate) media: Media,
+    pub(crate) budget: crate::preview::Budget,
+    pub(crate) live: Live,
     pub(crate) downloads: PathBuf,
     /// Hanya satu perubahan grup pada satu waktu.
     pub(crate) groups: Mutex<()>,
     conns: Mutex<HashMap<String, Vec<Conn>>>,
     dialed: Mutex<HashMap<SocketAddr, Instant>>,
     heard: Mutex<HashMap<String, Instant>>,
+    /// IP yang terakhir diberikan ke tampilan.
+    shown_ip: Mutex<String>,
+    /// Meniru versi 0.4.2 ke bawah, yang tidak memperkenalkan kontaknya.
+    #[cfg(test)]
+    pub(crate) old: std::sync::atomic::AtomicBool,
     next: AtomicU64,
     pub(crate) notify: Box<dyn Fn(Event) + Send + Sync>,
 }
@@ -178,7 +245,7 @@ impl Node {
             }
         };
         // Port tetap supaya "hubungkan lewat IP" bisa bekerja. Jika terpakai, ambil port bebas.
-        let listener = match TcpListener::bind((bind, if discover { TCP_PORT } else { 0 })).await {
+        let listener = match TcpListener::bind((bind, if discover { tcp_port() } else { 0 })).await {
             Ok(l) => l,
             Err(_) => TcpListener::bind((bind, 0)).await?,
         };
@@ -188,11 +255,17 @@ impl Node {
             port: listener.local_addr()?.port(),
             store,
             transfers: Default::default(),
+            media: Media::new(dir.join("media")),
+            budget: Default::default(),
+            live: Default::default(),
             downloads,
             groups: Default::default(),
             conns: Default::default(),
             dialed: Default::default(),
             heard: Default::default(),
+            shown_ip: Default::default(),
+            #[cfg(test)]
+            old: Default::default(),
             next: AtomicU64::new(0),
             notify: Box::new(notify),
         });
@@ -202,11 +275,12 @@ impl Node {
             s.set_reuse_address(true)?;
             s.set_broadcast(true)?;
             s.set_nonblocking(true)?;
-            s.bind(&SocketAddr::from((Ipv4Addr::UNSPECIFIED, UDP_PORT)).into())?;
+            s.bind(&SocketAddr::from((Ipv4Addr::UNSPECIFIED, udp_port())).into())?;
             let udp = Arc::new(UdpSocket::from_std(s.into())?);
             tokio::spawn(node.clone().announce(udp.clone()));
             tokio::spawn(node.clone().ask_upstream(udp.clone()));
             tokio::spawn(node.clone().listen(udp));
+            tokio::spawn(node.clone().search());
         }
         Ok(node)
     }
@@ -225,7 +299,7 @@ impl Node {
             let own: Vec<_> = if_addrs::get_if_addrs().unwrap_or_default().iter()
                 .filter_map(|i| match i.ip() { IpAddr::V4(ip) => Some(ip), _ => None }).collect();
             let hosts = tokio::task::spawn_blocking(move || upstream::find(&own)).await.unwrap_or_default();
-            self.ask(&udp, hosts.into_iter().map(|ip| (ip, UDP_PORT).into())).await;
+            self.ask(&udp, hosts.into_iter().map(|ip| (ip, udp_port()).into())).await;
         }
     }
 
@@ -243,22 +317,138 @@ impl Node {
     async fn announce(self: Arc<Self>, udp: Arc<UdpSocket>) {
         let data = self.beacon("");
         let mut tick = interval(BEACON_EVERY);
+        let mut last_ip = String::new();
+        let mut retried = Instant::now();
         loop {
             tick.tick().await;
-            let _ = udp.send_to(&data, (Ipv4Addr::BROADCAST, UDP_PORT)).await;
+            let ip = local_ip();
+            // WiFi atau kabel berganti tanpa kejadian lain yang memperbarui tampilan.
+            if *self.shown_ip.lock().unwrap() != ip {
+                (self.notify)(Event::Changed);
+            }
+            let moved = last_ip != ip;
+            // Tanpa jaringan ("-") tunggu dulu sampai ada alamat baru.
+            if ip != "-" && (moved || retried.elapsed() >= RETRY_EVERY) {
+                last_ip = ip;
+                retried = Instant::now();
+                self.redial_contacts(tcp_port(), moved);
+            }
+            let _ = udp.send_to(&data, (Ipv4Addr::BROADCAST, udp_port())).await;
             // Kirim lewat setiap kartu jaringan (LAN dan WiFi), bukan hanya yang utama.
             for i in if_addrs::get_if_addrs().unwrap_or_default() {
                 if let if_addrs::IfAddr::V4(if_addrs::Ifv4Addr { broadcast: Some(b), .. }) = i.addr {
-                    let _ = udp.send_to(&data, (b, UDP_PORT)).await;
+                    let _ = udp.send_to(&data, (b, udp_port())).await;
                 }
             }
             for ip in self.store.ips().unwrap_or_default() {
                 if let Ok(ip) = ip.parse::<IpAddr>() {
                     if !self.connected_ip(ip) {
-                        self.dial_later((ip, TCP_PORT).into(), None);
+                        self.dial_later((ip, tcp_port()).into(), None);
                     }
                 }
             }
+        }
+    }
+
+    /// Siaran tidak menembus ke jaringan lain, misalnya WiFi kantor yang berbeda, tetapi koneksi
+    /// langsung sering bisa. Alamat bisa sudah berpindah ke PC lain, jadi siapa pun yang menjawab
+    /// dicatat menurut kuncinya sendiri, sama seperti yang ditemukan lewat siaran.
+    /// `moved`: IP PC ini baru berubah. Koneksi lama sudah mati walaupun belum ketahuan, jadi yang
+    /// tampak online pun dihubungi lagi. Dengan begitu lawan langsung tahu alamat yang baru.
+    fn redial_contacts(self: &Arc<Self>, port: u16, moved: bool) {
+        if moved {
+            self.dialed.lock().unwrap().clear();
+        }
+        let since = now() - RETRY_DAYS * 24 * 3600 * 1000;
+        for c in self.store.contacts().unwrap_or_default() {
+            let Ok(ip) = c.ip.parse::<IpAddr>() else { continue };
+            if c.last_seen >= since && (moved || !self.online(&c.id) && !self.connected_ip(ip)) {
+                self.dial_later((ip, port).into(), None);
+            }
+        }
+    }
+
+    /// Jaringan lain tempat kontak berada diperiksa: siaran tidak sampai ke sana, jadi pengguna baru
+    /// dan kontak yang alamatnya berubah hanya bisa ditemukan dengan mencoba alamatnya.
+    async fn search(self: Arc<Self>) {
+        let mut tick = interval(Duration::from_secs(15));
+        let mut last: Option<(Instant, Vec<Ipv4Addr>)> = None;
+        tick.tick().await;
+        loop {
+            tick.tick().await;
+            if !self.search_on() {
+                continue;
+            }
+            let since = now() - RETRY_DAYS * 24 * 3600 * 1000;
+            let mut known = self.store.contacts().unwrap_or_default();
+            known.retain(|c| c.last_seen >= since);
+            known.sort_by_key(|c| std::cmp::Reverse(c.last_seen));
+            let known: Vec<_> = known.iter().filter_map(|c| c.ip.parse().ok()).collect();
+            let own: Vec<_> = if_addrs::get_if_addrs().unwrap_or_default().into_iter()
+                .filter_map(|i| match i.addr { if_addrs::IfAddr::V4(a) => Some((a.ip, a.netmask)), _ => None }).collect();
+            let hosts = nearby(&known, &own);
+            // Jaringan yang baru dikenal langsung diperiksa, yang lama menunggu gilirannya.
+            let done = last.as_ref().is_some_and(|(t, old)| t.elapsed() < SEARCH_EVERY && hosts.iter().all(|h| old.contains(h)));
+            if !hosts.is_empty() && !done {
+                last = Some((Instant::now(), hosts.clone()));
+                self.probe(hosts.into_iter().map(|ip| (ip, tcp_port()).into()).collect()).await;
+            }
+        }
+    }
+
+    /// Sedikit demi sedikit, supaya tidak membebani jaringan.
+    async fn probe(self: &Arc<Self>, addrs: Vec<SocketAddr>) {
+        for some in addrs.chunks(16) {
+            let tries: Vec<_> = some.iter().filter(|a| !self.connected_ip(a.ip())).map(|&addr| {
+                let me = self.clone();
+                tokio::spawn(async move {
+                    if let Ok(Ok(stream)) = timeout(Duration::from_secs(1), TcpStream::connect(addr)).await {
+                        let _ = timeout(Duration::from_secs(4), me.greet(stream, addr, None)).await;
+                    }
+                })
+            }).collect();
+            for t in tries {
+                let _ = t.await;
+            }
+        }
+    }
+
+    /// Memperkenalkan PC yang baru tersambung ke PC lain yang tersambung di sini, dan sebaliknya.
+    fn introduce(&self, id: &str) {
+        #[cfg(test)]
+        if self.old.load(Ordering::Relaxed) {
+            return;
+        }
+        let conns = self.conns.lock().unwrap();
+        let last = |list: &Vec<Conn>| list.last().map(|c| (c.addr, c.tx.clone()));
+        let Some((addr, tx)) = conns.get(id).and_then(last) else { return };
+        let mut others = vec![];
+        for (other, list) in conns.iter().filter(|(k, _)| *k != id) {
+            let Some((a, t)) = last(list) else { continue };
+            others.push((other.clone(), a));
+            let _ = t.send(Wire::Peers { list: vec![(id.to_string(), addr)] });
+        }
+        for part in others.chunks(PEERS) {
+            let _ = tx.send(Wire::Peers { list: part.to_vec() });
+        }
+    }
+
+    fn on_peers(self: &Arc<Self>, list: Vec<(String, SocketAddr)>) {
+        for (id, addr) in list.into_iter().take(PEERS) {
+            let ok = is_lan(&addr) || cfg!(test) && addr.ip().is_loopback();
+            if !ok || id.len() != 64 || id == self.id || self.online(&id) {
+                continue;
+            }
+            let me = self.clone();
+            tokio::spawn(async move {
+                // Kedua PC diberi tahu bersamaan. ID yang lebih kecil menelepon dulu.
+                if me.id > id {
+                    sleep(Duration::from_secs(6)).await;
+                }
+                if !me.online(&id) {
+                    me.dial_later(addr, Some(id));
+                }
+            });
         }
     }
 
@@ -321,6 +511,10 @@ impl Node {
 
     pub async fn dial(self: &Arc<Self>, addr: SocketAddr, expect: Option<String>) -> Res<String> {
         let stream = timeout(Duration::from_secs(4), TcpStream::connect(addr)).await??;
+        self.greet(stream, addr, expect).await
+    }
+
+    async fn greet(self: &Arc<Self>, stream: TcpStream, addr: SocketAddr, expect: Option<String>) -> Res<String> {
         let (id, r, w) = handshake(stream, &self.key, true).await?;
         if id == self.id {
             return Err("Itu alamat PC ini sendiri.".into());
@@ -328,13 +522,13 @@ impl Node {
         if expect.is_some_and(|e| e != id) {
             return Err("Identitas PC tidak cocok.".into());
         }
-        tokio::spawn(self.clone().session(id.clone(), addr.ip(), r, w));
+        tokio::spawn(self.clone().session(id.clone(), addr, r, w));
         Ok(id)
     }
 
     pub async fn add_ip(self: &Arc<Self>, ip: &str) -> Result<(), String> {
         let ip: Ipv4Addr = ip.trim().parse().map_err(|_| "Alamat IP belum benar. Contoh: 192.168.1.50")?;
-        match self.dial((ip, TCP_PORT).into(), None).await {
+        match self.dial((ip, tcp_port()).into(), None).await {
             Ok(_) => self.store.add_ip(&ip.to_string()).map_err(|e| e.to_string()),
             Err(e) if e.to_string().starts_with("Itu alamat") => Err(e.to_string()),
             Err(_) => Err(format!("{ip} tidak menjawab. Pastikan aplikasinya terbuka di PC itu dan diizinkan Windows Firewall.")),
@@ -351,7 +545,7 @@ impl Node {
             tokio::spawn(async move {
                 if let Ok((id, r, w)) = handshake(stream, &me.key, false).await {
                     if id != me.id {
-                        me.session(id, addr.ip(), r, w).await;
+                        me.session(id, (addr.ip(), tcp_port()).into(), r, w).await;
                     }
                 }
             });
@@ -361,10 +555,10 @@ impl Node {
     /* ---------- Koneksi ---------- */
 
     fn hello(&self) -> Wire {
-        Wire::Hello { name: self.name(), pc: env("COMPUTERNAME") }
+        Wire::Hello { name: self.name(), pc: env("COMPUTERNAME"), photo: self.photo() }
     }
 
-    async fn session(self: Arc<Self>, id: String, ip: IpAddr, mut r: link::Reader, mut w: link::Writer) {
+    async fn session(self: Arc<Self>, id: String, addr: SocketAddr, mut r: link::Reader, mut w: link::Writer) {
         let (tx, mut rx) = mpsc::unbounded_channel();
         let (bulk, mut bulk_rx) = mpsc::channel(8);
         let _ = tx.send(self.hello());
@@ -384,13 +578,15 @@ impl Node {
         });
 
         let no = self.next.fetch_add(1, Ordering::Relaxed);
-        let link = Link { no, ip, tx, bulk };
+        let link = Link { no, ip: addr.ip(), tx, bulk };
         let mut joined = false;
         while let Ok(Ok(m)) = timeout(SILENCE, r.recv()).await {
             let m = match m {
                 Out::Wire(m) => m,
                 Out::Chunk { uid, offset, data } if joined => {
-                    self.on_chunk(&id, no, uid, offset, &data);
+                    if !self.on_media_chunk(&id, uid, offset, &data) {
+                        self.on_chunk(&id, no, uid, offset, &data);
+                    }
                     continue;
                 }
                 Out::Chunk { .. } => break,
@@ -405,10 +601,20 @@ impl Node {
             }
             if hello && !joined {
                 joined = true;
-                self.conns.lock().unwrap().entry(id.clone()).or_default().push(Conn { no, ip, tx: link.tx.clone() });
+                let fresh = {
+                    let mut conns = self.conns.lock().unwrap();
+                    let list = conns.entry(id.clone()).or_default();
+                    let fresh = list.last().is_none_or(|c| c.addr.ip() != addr.ip());
+                    list.push(Conn { no, addr, tx: link.tx.clone() });
+                    fresh
+                };
                 // Diulang karena nama bisa saja diganti selama koneksi ini dibuat.
                 let _ = link.tx.send(self.hello());
+                if fresh {
+                    self.introduce(&id);
+                }
                 self.flush(&id);
+                self.tell_song(&id);
                 (self.notify)(Event::Changed);
             }
         }
@@ -419,6 +625,7 @@ impl Node {
                 list.retain(|c| c.no != no);
                 if list.is_empty() {
                     conns.remove(&id);
+                    self.forget_song(&id);
                 }
             }
             drop(conns);
@@ -441,9 +648,13 @@ impl Node {
                 (self.notify)(Event::Call(CallSignal { from: from.into(), call, kind, data, auto }));
                 return Ok(());
             }
-            Wire::Hello { name, pc } => {
+            Wire::Hello { name, pc, photo } => {
                 let name = Some(clean(&name)).filter(|n| !n.is_empty()).unwrap_or_else(|| "Tanpa nama".into());
                 self.store.save_contact(from, &name, &clean(&pc), &link.ip.to_string(), now())?;
+                let photo = if is_hash(&photo) { photo } else { String::new() };
+                self.store.set_contact_photo(from, &photo)?;
+                // Pada perkenalan pertama koneksinya belum terdaftar. Yang diulang oleh lawan yang berhasil.
+                self.want(from, &photo, MAX_PHOTO);
             }
             Wire::Msg { uid, text, ts } => {
                 if uid.len() > 64 || text.chars().count() > MAX_TEXT {
@@ -453,15 +664,41 @@ impl Node {
                 let fresh = self.store.add_message(from, &m)?;
                 let _ = link.tx.send(Wire::Ack { uid });
                 if fresh {
+                    if let Some(hash) = gif_of(&text) {
+                        self.want(from, hash, MAX_GIF);
+                    }
                     self.new_message(from, text);
                 }
             }
             Wire::File { uid, name, size, ts } => {
                 let fresh = self.on_offer(from, &uid, &name, size, ts)?;
-                let _ = link.tx.send(Wire::Ack { uid });
+                let _ = link.tx.send(Wire::Ack { uid: uid.clone() });
                 if fresh {
-                    self.new_message(from, format!("Mengirim file: {}", crate::files::safe_name(&name)));
+                    let name = crate::files::safe_name(&name);
+                    self.auto_accept(from, &uid, &name, size);
+                    self.new_message(from, match crate::preview::kind(&name) {
+                        Some(("image", _)) => "Mengirim foto".into(),
+                        Some(_) => "Mengirim video".into(),
+                        None => format!("Mengirim file: {name}"),
+                    });
                 }
+            }
+            Wire::Want { hash } => {
+                self.on_want(hash, link);
+                return Ok(());
+            }
+            Wire::Media { hash, size } => {
+                self.on_media(from, &hash, size);
+                return Ok(());
+            }
+            Wire::Typing { group, on } => {
+                self.on_typing(from, group, on);
+                return Ok(());
+            }
+            Wire::Song { text } => self.on_song(from, &text),
+            Wire::Peers { list } => {
+                self.on_peers(list);
+                return Ok(());
             }
             Wire::Get { uid, offset } => self.on_get(from, uid, offset, link)?,
             Wire::Sum { uid, hash } => self.on_sum(from, link.no, uid, hash),
@@ -491,8 +728,12 @@ impl Node {
         self.conns.lock().unwrap().contains_key(id)
     }
 
+    pub(crate) fn online_ids(&self) -> Vec<String> {
+        self.conns.lock().unwrap().keys().cloned().collect()
+    }
+
     fn connected_ip(&self, ip: IpAddr) -> bool {
-        self.conns.lock().unwrap().values().flatten().any(|c| c.ip == ip)
+        self.conns.lock().unwrap().values().flatten().any(|c| c.addr.ip() == ip)
     }
 
     /// Mengirim lewat koneksi terbaru. Mengembalikan nomor koneksinya, atau None jika offline.
@@ -535,17 +776,21 @@ impl Node {
             return Err("Nama tidak boleh kosong.".into());
         }
         self.store.set("name", &name).map_err(|e| e.to_string())?;
-        let ids: Vec<String> = self.conns.lock().unwrap().keys().cloned().collect();
-        for id in ids {
+        self.hello_all();
+        Ok(())
+    }
+
+    /// Nama atau foto berubah: semua yang tersambung diberi tahu.
+    pub(crate) fn hello_all(&self) {
+        for id in self.online_ids() {
             self.post(&id, self.hello());
         }
         (self.notify)(Event::Changed);
-        Ok(())
     }
 
     fn new_message(&self, from: &str, text: String) {
         let name = self.store.contact_name(from).ok().flatten().unwrap_or_default();
-        (self.notify)(Event::NewMessage { peer: from.into(), name, text, remind: true });
+        (self.notify)(Event::NewMessage { peer: from.into(), name, text: preview(&text).into(), remind: true });
     }
 
     pub fn notify_mode(&self) -> String {
@@ -572,6 +817,16 @@ impl Node {
 
     pub fn remind(&self) -> u64 {
         self.store.get("remind").ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(15)
+    }
+
+    pub fn search_on(&self) -> bool {
+        self.store.get("search").ok().flatten().as_deref() != Some("off")
+    }
+
+    pub fn set_search(&self, on: bool) -> Result<(), String> {
+        self.store.set("search", if on { "on" } else { "off" }).map_err(|e| e.to_string())?;
+        (self.notify)(Event::Changed);
+        Ok(())
     }
 
     pub fn set_remind(&self, minutes: u64) -> Result<(), String> {
@@ -637,9 +892,12 @@ impl Node {
         let mut people = self.store.contacts().map_err(|e| e.to_string())?;
         for p in &mut people {
             p.online = self.online(&p.id);
+            p.song = self.song_of(&p.id);
         }
         let groups = self.store.groups().map_err(|e| e.to_string())?;
-        Ok(Snapshot { me: Me { id: self.id.clone(), name: self.name(), pc: env("COMPUTERNAME"), ip: local_ip(), main_pc: self.main_pc(), folder: self.folder().to_string_lossy().into(), notify: self.notify_mode(), remind: self.remind() }, people, groups })
+        let ip = local_ip();
+        self.shown_ip.lock().unwrap().clone_from(&ip);
+        Ok(Snapshot { me: Me { id: self.id.clone(), name: self.name(), pc: env("COMPUTERNAME"), ip, main_pc: self.main_pc(), folder: self.folder().to_string_lossy().into(), notify: self.notify_mode(), remind: self.remind(), search: self.search_on(), photo: self.photo(), auto_media: self.auto_media(), share_song: self.share_song(), song: self.song() }, people, groups })
     }
 
     pub fn messages(&self, peer: &str) -> Result<Vec<Message>, String> {
@@ -732,6 +990,87 @@ pub(crate) mod tests {
             // Yang ditanyai tidak mencoba menghubungi balik.
             assert!(b.dialed.lock().unwrap().is_empty());
         }
+    }
+
+    #[tokio::test]
+    async fn kontak_di_jaringan_lain_disambung_ulang() {
+        let (da, db) = (Dir::new(), Dir::new());
+        let (a, b) = (node(&da).await, node(&db).await);
+        // Terlalu lama tidak terlihat: tidak dicoba.
+        a.store.save_contact(&b.id, "Budi", "PC-B", "127.0.0.1", now() - (RETRY_DAYS + 1) * 24 * 3600 * 1000).unwrap();
+        a.redial_contacts(b.port, false);
+        assert!(a.dialed.lock().unwrap().is_empty());
+        // Tanpa siaran apa pun, pesan yang tertunda tetap sampai.
+        a.store.seen_now(&b.id, now()).unwrap();
+        a.send(&b.id, "dari WiFi lain").unwrap();
+        // Alamat yang sama juga tercatat pada kontak lama. Itu tidak boleh menghalangi.
+        a.store.save_contact(&"0".repeat(64), "Ani", "PC-LAMA", "127.0.0.1", now()).unwrap();
+        a.redial_contacts(b.port, false);
+        until("tersambung", || a.online(&b.id) && b.online(&a.id)).await;
+        until("terkirim", || a.messages(&b.id).unwrap()[0].status == "sent").await;
+        // Yang sudah tersambung tidak dihubungi lagi.
+        a.dialed.lock().unwrap().clear();
+        a.redial_contacts(b.port, false);
+        assert!(a.dialed.lock().unwrap().is_empty());
+        // Kecuali IP PC ini baru berubah: langsung menyambung lagi, tanpa menunggu yang lama putus.
+        a.redial_contacts(b.port, true);
+        let count = |n: &Node, id: &str| n.conns.lock().unwrap().get(id).map_or(0, |l| l.len());
+        until("koneksi baru", || count(&a, &b.id) == 2 && count(&b, &a.id) == 2).await;
+        a.send(&b.id, "sesudah pindah").unwrap();
+        until("lewat koneksi baru", || a.messages(&b.id).unwrap()[1].status == "sent").await;
+    }
+
+    #[tokio::test]
+    async fn kontak_saling_memperkenalkan() {
+        let (da, db, dc) = (Dir::new(), Dir::new(), Dir::new());
+        let (hub, a, b) = (node(&dc).await, node(&da).await, node(&db).await);
+        hub.dial(addr(&a), None).await.unwrap();
+        until("hub dan a", || a.online(&hub.id) && hub.online(&a.id)).await;
+        assert!(!a.online(&b.id));
+        hub.dial(addr(&b), None).await.unwrap();
+        until("a dan b saling kenal", || a.online(&b.id) && b.online(&a.id)).await;
+        // Alamat yang ternyata milik PC lain ditolak karena kuncinya berbeda.
+        let d = Dir::new();
+        let stranger = node(&d).await;
+        let fake = if a.id < "f".repeat(64) { "f".repeat(64) } else { unreachable!() };
+        a.on_peers(vec![(fake.clone(), addr(&stranger))]);
+        sleep(Duration::from_millis(500)).await;
+        assert!(!a.online(&fake) && !a.online(&stranger.id));
+    }
+
+    #[test]
+    fn alamat_dari_kontak_dibatasi() {
+        let ok = |s: &str| is_lan(&s.parse().unwrap());
+        assert!(ok("10.50.0.75:47801") && ok("192.168.1.9:47801"));
+        for s in ["8.8.8.8:47801", "127.0.0.1:47801", "169.254.1.1:47801", "10.50.0.75:22", "[::1]:47801"] {
+            assert!(!ok(s), "{s}");
+        }
+    }
+
+    #[test]
+    fn pencarian_hanya_di_sekitar_alamat_lama() {
+        let ip = |s: &str| s.parse::<Ipv4Addr>().unwrap();
+        let own = [(ip("10.60.0.254"), ip("255.255.254.0")), (ip("127.0.0.1"), ip("255.0.0.0"))];
+        let find = |l: &[&str]| nearby(&l.iter().map(|s| ip(s)).collect::<Vec<_>>(), &own);
+        let got = find(&["10.50.0.75", "10.50.0.80"]);
+        assert_eq!((got.len(), got[0], got[253], got[507]), (508, ip("10.50.0.1"), ip("10.50.0.254"), ip("10.50.1.254")));
+        // Jaringan sendiri, rumah, dan internet tidak dicari.
+        assert!(find(&["10.60.1.7", "192.168.1.5", "8.8.8.8", "127.0.0.1"]).is_empty());
+        assert_eq!(find(&["10.1.1.1", "10.1.2.1", "10.1.3.1", "10.1.4.1", "10.1.5.1"]).len(), SEARCH_NETS * 254);
+        assert!(nearby(&[ip("10.50.0.75")], &[]).is_empty());
+        let small = [(ip("10.60.0.254"), ip("255.255.255.0"))];
+        assert_eq!(nearby(&[ip("10.50.0.75")], &small).len(), 254);
+    }
+
+    #[tokio::test]
+    async fn pc_yang_pindah_alamat_ditemukan() {
+        let (da, db) = (Dir::new(), Dir::new());
+        let (a, b) = (node(&da).await, node(&db).await);
+        let closed = { let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap(); l.local_addr().unwrap() };
+        // Program lain yang memakai port itu dan tidak pernah menjawab.
+        let mute = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        a.probe(vec![closed, mute.local_addr().unwrap(), addr(&b)]).await;
+        until("ditemukan", || a.online(&b.id) && b.online(&a.id)).await;
     }
 
     #[tokio::test]
@@ -920,7 +1259,7 @@ pub(crate) mod tests {
         next_name().await;
         // Perkenalan pertama sudah terkirim, tetapi koneksinya belum resmi.
         a.set_name("Nama Baru").unwrap();
-        w.send(&Out::Wire(Wire::Hello { name: "Uji".into(), pc: "UJI".into() })).await.unwrap();
+        w.send(&Out::Wire(Wire::Hello { name: "Uji".into(), pc: "UJI".into(), photo: String::new() })).await.unwrap();
         assert_eq!(next_name().await, "Nama Baru");
     }
 

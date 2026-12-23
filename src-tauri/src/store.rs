@@ -113,6 +113,10 @@ pub struct Contact {
     pub pc: String,
     pub ip: String,
     pub last_seen: i64,
+    /// Hash foto profil, atau kosong.
+    pub photo: String,
+    /// Lagu yang sedang didengar. Tidak disimpan.
+    pub song: String,
     pub online: bool,
     pub unread: i64,
     /// Urutan pesan terakhir, untuk mengurutkan daftar chat.
@@ -173,6 +177,7 @@ impl Store {
              CREATE TABLE IF NOT EXISTS group_out(
                gid TEXT NOT NULL, uid TEXT NOT NULL, member TEXT NOT NULL, state TEXT NOT NULL, PRIMARY KEY(gid, uid, member));
              CREATE INDEX IF NOT EXISTS group_out_wait ON group_out(member, state);
+             CREATE TABLE IF NOT EXISTS gifs(n INTEGER PRIMARY KEY AUTOINCREMENT, hash TEXT NOT NULL UNIQUE);
              UPDATE files SET state='paused' WHERE state='active';
              CREATE INDEX IF NOT EXISTS messages_peer ON messages(peer, n);",
         )?;
@@ -183,6 +188,10 @@ impl Store {
         // Database dari versi sebelum ada grup.
         if c.prepare("SELECT sender FROM messages").is_err() {
             c.execute_batch("ALTER TABLE messages ADD COLUMN sender TEXT NOT NULL DEFAULT ''")?;
+        }
+        // Database dari versi sebelum ada foto profil.
+        if c.prepare("SELECT photo FROM contacts").is_err() {
+            c.execute_batch("ALTER TABLE contacts ADD COLUMN photo TEXT NOT NULL DEFAULT ''")?;
         }
         Ok(Store(Mutex::new(c)))
     }
@@ -213,11 +222,31 @@ impl Store {
     pub fn save_contact(&self, id: &str, name: &str, pc: &str, ip: &str, now: i64) -> Db<()> {
         self.db()
             .execute(
-                "INSERT INTO contacts VALUES(?1,?2,?3,?4,?5)
+                "INSERT INTO contacts(id, name, pc, ip, last_seen) VALUES(?1,?2,?3,?4,?5)
                  ON CONFLICT(id) DO UPDATE SET name=?2, pc=?3, ip=?4, last_seen=?5",
                 params![id, name, pc, ip, now],
             )
             .map(drop)
+    }
+
+    pub fn set_contact_photo(&self, id: &str, hash: &str) -> Db<()> {
+        self.db().execute("UPDATE contacts SET photo=? WHERE id=?", [hash, id]).map(drop)
+    }
+
+    /// Koleksi GIF, yang terbaru di depan.
+    pub fn gifs(&self) -> Db<Vec<String>> {
+        let db = self.db();
+        let mut q = db.prepare("SELECT hash FROM gifs ORDER BY n DESC")?;
+        let rows = q.query_map([], |r| r.get(0))?;
+        rows.collect()
+    }
+
+    pub fn keep_gif(&self, hash: &str) -> Db<()> {
+        self.db().execute("INSERT OR IGNORE INTO gifs(hash) VALUES(?)", [hash]).map(drop)
+    }
+
+    pub fn drop_gif(&self, hash: &str) -> Db<()> {
+        self.db().execute("DELETE FROM gifs WHERE hash=?", [hash]).map(drop)
     }
 
     pub fn seen_now(&self, id: &str, now: i64) -> Db<()> {
@@ -394,12 +423,12 @@ impl Store {
 
     pub fn contacts(&self) -> Db<Vec<Contact>> {
         let db = self.db();
-        let mut q = db.prepare("SELECT id, name, pc, ip, last_seen FROM contacts ORDER BY name COLLATE NOCASE")?;
+        let mut q = db.prepare("SELECT id, name, pc, ip, last_seen, photo FROM contacts ORDER BY name COLLATE NOCASE")?;
         let mut list = q
             .query_map([], |r| {
                 Ok(Contact {
-                    id: r.get(0)?, name: r.get(1)?, pc: r.get(2)?, ip: r.get(3)?, last_seen: r.get(4)?,
-                    online: false, unread: 0, order: 0, last: None,
+                    id: r.get(0)?, name: r.get(1)?, pc: r.get(2)?, ip: r.get(3)?, last_seen: r.get(4)?, photo: r.get(5)?,
+                    song: String::new(), online: false, unread: 0, order: 0, last: None,
                 })
             })?
             .collect::<Db<Vec<_>>>()?;

@@ -145,7 +145,7 @@ progress::-webkit-progress-value { background: var(--blue); border-radius: 3px; 
 .ctl.end svg { transform: rotate(135deg); }
 .ctl.accept span { background: #1d8747; }
 
-.toast { position: fixed; z-index: 3; bottom: 24px; left: 50%; padding: 10px 16px; border-radius: 8px; background: var(--ink); color: var(--bg);
+.toast { position: fixed; z-index: 3; bottom: 84px; left: 50%; padding: 10px 16px; border-radius: 8px; background: var(--ink); color: var(--bg);
   transform: translate(-50%, 16px); opacity: 0; pointer-events: none; transition: .18s; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
@@ -228,8 +228,8 @@ label.pick { cursor: pointer; }
 
 /* Bar kecil selama panggilan */
 .bar { display: none; }
-.mini .rail, .mini .page, .mini .call, .mini .toast, .mini dialog { display: none; }
-.mini .bar { position: fixed; inset: 0; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 12px; border: 1px solid #37527a; border-radius: 8px; background: #0e1c30; color: #fff; font-size: 12.5px; white-space: nowrap; cursor: move; }
+.mini .rail, .mini .page, .mini .toast, .mini dialog, .mini[data-look="bar"] .call { display: none; }
+.mini[data-look="bar"] .bar { position: fixed; inset: 0; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 12px; border: 1px solid #37527a; border-radius: 8px; background: #0e1c30; color: #fff; font-size: 12.5px; white-space: nowrap; cursor: move; }
 .bar i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #4cc474; }
 .bar.ringing i { animation: ring 1s infinite alternate; }
 @keyframes ring { to { opacity: .2; } }
@@ -248,3 +248,103 @@ kbd { padding: 1px 7px; border: 1px solid var(--line); border-bottom-width: 2px;
 .screens button { padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--hover); text-align: left; }
 .screens button:hover { border-color: var(--blue); }
 .screens canvas { display: block; width: 100%; aspect-ratio: 16/10; object-fit: contain; margin-bottom: 8px; border-radius: 4px; background: #000; }
+
+/* Foto profil, emoji, dan GIF */
+.avatar img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
+.avatar img:not([src]) { display: none; }
+.photo { align-items: center; }
+.photo .avatar { width: 56px; height: 56px; font-size: 19px; margin-right: 8px; }
+.msg .big { font-size: 34px; line-height: 1.25; }
+.gif { display: block; max-width: min(260px, 100%); max-height: 260px; border-radius: 6px; }
+.gif:not([src]) { width: 200px; height: 120px; background: var(--line); }
+.link { padding: 0; color: var(--blue); font-size: 12px; }
+.link:hover { text-decoration: underline; }
+.room { position: relative; }
+.picker { max-height: min(300px, 45vh); overflow-y: auto; flex: none; padding: 4px 16px 12px; border-top: 1px solid var(--line); background: var(--side); }
+.picker h3 { margin: 10px 0 6px; font-size: 12px; font-weight: 600; color: var(--soft); }
+.picker-head { display: flex; align-items: center; justify-content: space-between; padding-top: 8px; }
+.emojis { display: grid; grid-template-columns: repeat(auto-fill, minmax(38px, 1fr)); }
+.emojis button { height: 38px; padding: 0; border-radius: 8px; font: 23px/1 "Segoe UI Emoji", sans-serif; }
+.emojis button:hover { background: var(--hover); }
+.gifs { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; margin-top: 8px; }
+.gifs span { position: relative; }
+.gifs span > button:first-child { display: block; width: 100%; height: 84px; padding: 0; overflow: hidden; border-radius: 8px; background: var(--hover); }
+.gifs img { width: 100%; height: 100%; object-fit: cover; }
+.gifs .drop { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; padding: 0; border-radius: 50%; background: rgb(0 0 0 / .65); color: #fff; line-height: 20px; opacity: 0; }
+.gifs span:hover .drop, .gifs .drop:focus-visible { opacity: 1; }
+.composer { gap: 4px; }
+.composer input { margin: 0 4px; }
+
+/* Panggilan masuk: tombol Kecilkan, dan kartu besar di pojok layar */
+.shrink { position: absolute; z-index: 1; top: 12px; right: 12px; display: flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 6px; color: #fff; }
+.shrink:hover { background: #26416a; }
+.shrink svg { width: 16px; height: 16px; }
+.ringing .avatar.big { animation: pulse 1.3s infinite; }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgb(76 196 116 / .7); } 100% { box-shadow: 0 0 0 22px rgb(76 196 116 / 0); } }
+.mini .call { inset: 0; border: 1px solid #37527a; border-radius: 8px; overflow: hidden; cursor: move; }
+.mini[data-look="ring"] .call-body { padding-top: 34px; }
+.mini[data-look="ring"] .call-body h2 { font-size: 24px; text-align: center; overflow-wrap: anywhere; }
+.mini[data-look="ring"] .call-note { display: none; }
+.mini[data-look="ring"] .controls { padding: 8px 12px 24px; }
+
+/* Video kecil. Tombolnya sama dengan layar besar, tanpa tulisan. */
+.mini[data-look="pip"] .call-body { padding: 8px 8px 44px; gap: 2px; }
+.mini[data-look="pip"] .call-body h2 { margin: 4px 0 0; font-size: 14px; }
+.mini[data-look="pip"] .call-body p { font-size: 13px; }
+.mini[data-look="pip"] .call-note { display: none; }
+.mini[data-look="pip"] .avatar.big { width: 64px; height: 64px; font-size: 22px; }
+.mini[data-look="pip"] .showing .avatar { display: none; }
+.mini[data-look="pip"] .call.showing .call-body { display: flex; gap: 6px; max-width: 66%; margin: 8px; padding: 3px 9px; border-radius: 6px; white-space: nowrap; }
+.mini[data-look="pip"] .call.showing .call-body h2 { margin: 0; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+.mini[data-look="pip"] .call:not(.screen) #remote-video { object-fit: cover; }
+.mini[data-look="pip"] #self-video { top: 8px; right: 8px; width: 24%; border-radius: 6px; }
+.mini[data-look="pip"] .controls { position: absolute; inset: auto 0 0; flex-wrap: nowrap; gap: 8px; padding: 24px 8px 10px; background: linear-gradient(transparent, rgb(0 0 0 / .7)); }
+.mini[data-look="pip"] .ctl { width: 36px; font-size: 0; }
+.mini[data-look="pip"] .ctl span { width: 36px; height: 36px; }
+.mini[data-look="pip"] .ctl[data-act="callChat"], .mini[data-look="pip"] .ctl[data-act="screen"]:not([aria-pressed="true"]) { display: none; }
+.mini[data-look="pip"] .ctl[data-act="screen"] span { background: #ffc64a; color: #2b1d00; }
+
+/* Gambar dan video di chat */
+.msg.media { padding: 4px; }
+.media .meta { padding: 0 6px 2px; }
+.shot { position: relative; display: block; min-width: 120px; max-width: 320px; padding: 0; overflow: hidden; border-radius: 9px; background: var(--line); }
+.shot > img, .shot > video { display: block; max-width: 100%; max-height: 320px; margin: auto; object-fit: contain; }
+.shot:not(.ready) { width: 320px; max-width: 100%; aspect-ratio: 4/3; }
+.shot:not(.ready) > img, .shot:not(.ready) > video { width: 100%; height: 100%; opacity: 0; }
+.shot .long { position: absolute; left: 8px; bottom: 6px; padding: 1px 7px; border-radius: 8px; background: rgb(0 0 0 / .6); color: #fff; font-size: 12px; }
+.shot .play { position: absolute; inset: 0; margin: auto; display: grid; place-items: center; width: 54px; height: 54px; border-radius: 50%; background: rgb(0 0 0 / .6); color: #fff; }
+.play svg { width: 24px; height: 24px; fill: currentColor; }
+.call-chat .shot { max-width: 100%; }
+
+.viewer { width: 100vw; max-width: none; height: 100vh; max-height: none; padding: 0; border: 0; border-radius: 0; background: #080e16; color: #fff; }
+.viewer[open] { display: flex; flex-direction: column; }
+.viewer :focus-visible { outline-color: #fff; }
+.viewer header { display: flex; align-items: center; gap: 10px; padding: 12px 18px; }
+.viewer small, .viewer figcaption { color: #b4c3d8; }
+.viewer .btn.quiet { background: #26416a; color: #fff; }
+.viewer .icon-btn { color: #fff; }
+.viewer .icon-btn:hover:enabled { background: #26416a; }
+.viewer main { flex: 1; min-height: 0; display: grid; place-items: center; padding: 4px 24px 20px; }
+.viewer main > img, .viewer main > video, .viewer figure, .viewer figure > img, .viewer figure > video { min-width: 0; min-height: 0; max-width: 100%; max-height: 100%; object-fit: contain; }
+.viewer main:not(.many) figure { display: grid; place-items: center; width: 100%; height: 100%; }
+.viewer .many { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); align-content: start; gap: 14px; overflow-y: auto; }
+.viewer .many figure { position: relative; width: 100%; }
+.viewer .many figure > img, .viewer .many figure > video { display: block; width: 100%; height: 120px; object-fit: cover; border-radius: 8px; background: #1b2f4b; }
+.viewer .many .file-icon { width: 100%; height: 120px; background: #1b2f4b; color: #fff; }
+.viewer figcaption { overflow: hidden; margin-top: 4px; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.viewer .drop { position: absolute; top: 6px; right: 6px; width: 24px; height: 24px; padding: 0; border-radius: 50%; background: rgb(0 0 0 / .7); color: #fff; }
+.viewer form { display: flex; justify-content: center; gap: 10px; padding: 0 18px 20px; }
+.viewer form input { flex: 1; max-width: 560px; color: var(--ink); }
+
+/* Sedang mengetik dan lagu */
+.typing { color: var(--green); }
+.dots { display: inline-flex; gap: 3px; margin-left: 5px; }
+.dots i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; animation: dot 1.1s infinite; }
+.dots i:nth-child(2) { animation-delay: .18s; } .dots i:nth-child(3) { animation-delay: .36s; }
+@keyframes dot { 0%, 60%, 100% { opacity: .25; } 30% { opacity: 1; } }
+.msg > .dots { gap: 5px; margin: 6px 0; color: var(--soft); }
+.msg > .dots i { width: 8px; height: 8px; }
+.grow > .song { display: flex; align-items: center; gap: 5px; color: light-dark(#7a3f9d, #d3a4f2); }
+.song span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.song svg { width: 13px; height: 13px; }
+@media (prefers-reduced-motion: reduce) { .dots i, .ringing .avatar.big { animation: none; } }

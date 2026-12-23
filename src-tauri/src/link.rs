@@ -26,7 +26,8 @@ const TAG: usize = 16;
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(tag = "t", rename_all = "lowercase")]
 pub enum Wire {
-    Hello { name: String, pc: String },
+    /// `photo`: hash foto profil, kosong jika tidak ada.
+    Hello { name: String, pc: String, #[serde(default)] photo: String },
     Msg { uid: String, text: String, ts: i64 },
     Ack { uid: String },
     Read { uid: String },
@@ -47,6 +48,15 @@ pub enum Wire {
     GroupMsg { group: String, uid: String, text: String, ts: i64 },
     GroupGot { group: String, uid: String },
     GroupRead { group: String, uid: String },
+    /// Alamat PC lain yang sedang tersambung dengan pengirim: kode identitas dan alamatnya.
+    Peers { list: Vec<(String, std::net::SocketAddr)> },
+    /// Meminta isi foto profil atau GIF. Dijawab dengan Media, lalu potongan.
+    Want { hash: String },
+    Media { hash: String, size: u64 },
+    /// `group` kosong untuk chat biasa. Tidak disimpan dan tidak diulang.
+    Typing { #[serde(default)] group: String, on: bool },
+    /// Lagu yang sedang didengar pengirim. Kosong berarti tidak ada.
+    Song { text: String },
     Ping,
     /// Jenis pesan dari versi aplikasi yang lebih baru. Diabaikan.
     #[serde(other)]

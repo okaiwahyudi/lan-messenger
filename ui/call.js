@@ -5,7 +5,8 @@ const RING_LIMIT = 40000;
 let call = null;
 // { id, peer, out, auto, wantVideo, phase, pc, seconds, ...
 //   mic, track, peerMic          : mikrofon sendiri dan lawan
-//   video, vtrack, peerVideo }   : 'off', 'camera', atau 'screen'
+//   video, vtrack, peerVideo     : 'off', 'camera', atau 'screen'
+//   small }                      : panggilan masuk ditampilkan sebagai bar kecil
 
 // Setiap panggilan selalu punya jalur suara (0) dan gambar (1). Menyalakan kamera di tengah
 // telepon cukup mengisi jalur itu, tanpa menyambung ulang.
@@ -147,7 +148,7 @@ async function setVideo(c, mode, screen) {
 
 /* ---------- Alur panggilan ---------- */
 function begin(c) {
-  call = Object.assign(c, { mic: false, peerMic: true, video: 'off', peerVideo: 'off', seconds: 0 });
+  call = Object.assign(c, { mic: false, peerMic: true, video: 'off', peerVideo: 'off', seconds: 0, small: localStorage.ringView === 'small' });
   renderCall();
   setBar().then(() => invoke('set_in_call', { on: true, keys: wants('hotkeys') }))
     .then((taken) => taken.length && toast(`${taken.join(', ')} sedang dipakai program lain`)).catch(toast);
@@ -322,50 +323,61 @@ function renderCall() {
   const p = person(c.peer) ?? { id: c.peer, name: 'Tidak dikenal' };
   const active = c.phase === 'active';
   const showing = active && c.peerVideo !== 'off';
-  const status = { ringing: 'Memanggil', incoming: c.wantVideo ? 'Video call masuk' : 'Telepon masuk', connecting: 'Menyambungkan', active: clock(c.seconds) }[c.phase];
+  const status = { ringing: 'Memanggil', incoming: `${c.wantVideo ? 'Video call' : 'Telepon'} masuk${p.pc ? ` dari ${esc(p.pc)}` : ''}`, connecting: 'Menyambungkan', active: clock(c.seconds) }[c.phase];
   const notes = [];
   if (c.auto && !c.mic && c.video === 'off') notes.push('Tersambung otomatis dari PC utama. Mikrofon dan kamera Anda mati.');
   if (active && !c.peerMic) notes.push(`Mikrofon ${p.name} mati. Suara Anda tetap terdengar.`);
   if (showing && c.peerVideo === 'screen') notes.push(`${p.name} sedang berbagi layar.`);
 
+  const ringing = c.phase === 'incoming' && !c.auto;
   $('#call').classList.toggle('showing', showing);
+  $('#call').classList.toggle('screen', c.peerVideo === 'screen');
+  $('#call').classList.toggle('ringing', ringing);
+  $('#shrink').hidden = !ringing;
+  $('#shrink').innerHTML = `${icon('small')}Kecilkan`;
   $('#remote-video').hidden = !showing;
   $('#self-video').hidden = c.video === 'off';
   $('#self-video').classList.toggle('mirror', c.video === 'camera');
-  $('#call-body').innerHTML = `${showing ? '' : avatar({ id: p.id, name: p.name }).replace('avatar ', 'avatar big ')}
+  $('#call-body').innerHTML = `${showing ? '' : avatar({ id: p.id, name: p.name, photo: p.photo }).replace('avatar ', 'avatar big ')}
     <h2>${esc(p.name)}</h2><p id="call-status">${status}</p><p class="call-note">${esc(notes.join(' '))}</p>`;
 
   const round = (act, ic, label, cls = '') => `<button class="ctl ${cls}" data-act="${act}"><span>${icon(ic)}</span>${label}</button>`;
   const toggle = (act, ic, label, on, ready = active, badge = 0) =>
     `<button class="ctl" data-act="${act}" aria-pressed="${on}" title="${label}" ${ready ? '' : 'disabled'}><span>${icon(ic)}${badge ? `<b class="badge">${badge}</b>` : ''}</span>${label}</button>`;
   const chatting = document.body.classList.contains('call-chat');
-  $('#controls').innerHTML = c.phase === 'incoming' && !c.auto
+  $('#controls').innerHTML = ringing
     ? round('hangup', 'phone', 'Tolak', 'end')
-      + (c.wantVideo ? round('accept', 'phone', 'Suara saja', 'accept') + round('acceptVideo', 'video', 'Terima video', 'accept') : round('accept', 'phone', 'Terima', 'accept'))
+      + (c.wantVideo ? round('accept', 'phone', 'Tanpa kamera', 'accept') + round('acceptVideo', 'video', 'Terima', 'accept') : round('accept', 'phone', 'Terima', 'accept'))
     : toggle('mic', 'mic', c.auto ? (c.mic ? 'Berhenti bicara' : 'Bicara') : c.mic ? 'Mikrofon aktif' : 'Mikrofon mati', c.mic)
       + toggle('camera', 'video', c.video === 'camera' ? 'Kamera aktif' : 'Kamera mati', c.video === 'camera')
       + toggle('screen', 'screen', c.video === 'screen' ? 'Berhenti berbagi' : 'Bagikan layar', c.video === 'screen')
       + toggle('callChat', 'chat', 'Chat', chatting, true, chatting ? 0 : p.unread)
-      + toggle('mini', 'pip', 'Bar kecil', false, true)
+      + toggle('mini', mini ? 'big' : 'small', mini ? 'Buka jendela besar' : 'Kecilkan', false, true)
       + round('hangup', 'phone', 'Akhiri', 'end');
   $('#call').hidden = false;
   renderBar(c, p, status);
 }
 
-/* ---------- Bar kecil dan chat selama panggilan ---------- */
+/* ---------- Bentuk kecil dan chat selama panggilan ---------- */
 let mini = false;
 let barShown = '';
 let barReady = Promise.resolve();
-// Lebar bar dan pilihan tampilan dikirim ke Rust hanya saat berubah.
+// Bentuk jendela saat pengguna di program lain: 'ring', 'pip', atau 'bar'. Lihat Look di call_window.rs.
+function lookOf(c) {
+  if (c.phase === 'incoming' && !c.auto) return c.small ? 'bar' : 'ring';
+  return c.wantVideo || c.peerVideo !== 'off' ? 'pip' : 'bar';
+}
+// Bentuk dan lebar bar dikirim ke Rust hanya saat berubah.
 function setBar() {
   const c = call;
-  const buttons = c.phase === 'incoming' && !c.auto ? 2 : c.wantVideo || c.video !== 'off' ? 4 : 3;
+  document.body.dataset.look = lookOf(c);
+  const buttons = c.phase === 'incoming' && !c.auto ? 3 : c.wantVideo || c.video !== 'off' ? 4 : 3;
   // Selama layar dibagikan, bar selalu tampil supaya tidak ada yang lupa.
-  const look = { width: 160 + buttons * 34, hide: localStorage.callView === 'hide' && c.video !== 'screen' };
+  const look = { look: lookOf(c), width: 160 + buttons * 34, hide: localStorage.callView === 'hide' && c.video !== 'screen' };
   const now = JSON.stringify(look);
   if (barShown !== now) {
     barShown = now;
-    barReady = invoke('set_bar', look);
+    barReady = invoke('set_look', look);
   }
   return barReady;
 }
@@ -377,9 +389,9 @@ function renderBar(c, p, status) {
     : c.wantVideo || c.video !== 'off' ? button('camera', 'video', c.video === 'camera' ? 'Matikan kamera' : 'Nyalakan kamera', c.video === 'camera' ? 'on' : '') : '';
   $('#bar').classList.toggle('ringing', ringing);
   $('#bar').innerHTML = `<i></i><strong>${esc(p.name)}</strong><span id="bar-time">${ringing ? (c.wantVideo ? 'Video call' : 'Telepon') : c.phase === 'active' ? status : '...'}</span>${ringing
-    ? button('answer', 'phone', 'Terima', 'yes') + button('hangup', 'phone', 'Tolak', 'no')
+    ? button('answer', 'phone', 'Terima', 'yes') + button('hangup', 'phone', 'Tolak', 'no') + button('ringBig', 'big', 'Besarkan')
     : button('mic', 'mic', c.mic ? 'Matikan mikrofon' : 'Nyalakan mikrofon', c.mic ? 'on' : '') + video
-      + button('mini', 'pip', 'Buka jendela besar') + button('hangup', 'phone', 'Akhiri', 'no')}`;
+      + button('mini', 'big', 'Buka jendela besar') + button('hangup', 'phone', 'Akhiri', 'no')}`;
   setBar().catch(toast);
 }
 function onMini(on) {
@@ -452,5 +464,13 @@ async function chooseScreen() {
 function shareScreen(id) {
   closeDialog();
   return switchVideo('screen', id);
+}
+// Panggilan masuk: kartu besar menjadi bar, dan sebaliknya.
+async function ringSize(small) {
+  if (call?.phase !== 'incoming') return;
+  call.small = small;
+  renderCall();
+  await barReady;
+  if (small && !mini) await invoke('set_mini', { on: true });
 }
 const answer = () => call?.phase === 'incoming' && accept(call, call.wantVideo);

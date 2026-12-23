@@ -4,8 +4,11 @@ mod call_window;
 mod files;
 mod groups;
 mod link;
+mod live;
+mod media;
 mod node;
 mod notice;
+mod preview;
 mod screen;
 mod startup;
 mod store;
@@ -138,6 +141,26 @@ fn set_notify(node: App, mode: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn typing(node: App, chat: &str, on: bool) {
+    node.typing(chat, on);
+}
+
+#[tauri::command]
+fn set_share_song(node: App, mode: &str) -> Result<(), String> {
+    node.set_share_song(mode)
+}
+
+#[tauri::command]
+fn set_auto_media(node: App, on: bool) -> Result<(), String> {
+    node.set_auto_media(on)
+}
+
+#[tauri::command]
+fn set_search(node: App, on: bool) -> Result<(), String> {
+    node.set_search(on)
+}
+
+#[tauri::command]
 fn set_remind(node: App, minutes: u64) -> Result<(), String> {
     node.set_remind(minutes)
 }
@@ -148,23 +171,19 @@ fn files(node: App) -> Result<Vec<FileRec>, String> {
 }
 
 /// Mengembalikan pesan kesalahan untuk file yang tidak bisa dikirim.
-fn send_all(app: &AppHandle, node: &Node, peer: &str, paths: Vec<PathBuf>) -> Result<(), String> {
+#[tauri::command]
+fn send_files(app: AppHandle, node: App, peer: &str, paths: Vec<PathBuf>) -> Result<(), String> {
     if !paths.is_empty() {
-        notice::replied(app, peer);
+        notice::replied(&app, peer);
     }
     let errors: Vec<String> = paths.iter().filter_map(|p| node.send_file(peer, p).err()).collect();
     if errors.is_empty() { Ok(()) } else { Err(errors.join(" ")) }
 }
 
 #[tauri::command]
-fn send_files(app: AppHandle, node: App, peer: &str, paths: Vec<PathBuf>) -> Result<(), String> {
-    send_all(&app, &node, peer, paths)
-}
-
-#[tauri::command]
-async fn pick_files(window: WebviewWindow, node: App<'_>, peer: String) -> Result<(), String> {
+async fn pick_files(window: WebviewWindow) -> Vec<preview::Draft> {
     let picked = window.dialog().file().set_parent(&window).blocking_pick_files().unwrap_or_default();
-    send_all(window.app_handle(), &node, &peer, picked.into_iter().filter_map(|p| p.into_path().ok()).collect())
+    preview::drafts(window.app_handle(), picked.into_iter().filter_map(|p| p.into_path().ok()).collect())
 }
 
 #[tauri::command]
@@ -173,6 +192,38 @@ async fn pick_folder(window: WebviewWindow, node: App<'_>) -> Result<(), String>
         Some(dir) => node.set_folder(&dir),
         None => Ok(()),
     }
+}
+
+#[tauri::command]
+fn set_photo(node: App, data: Vec<u8>) -> Result<(), String> {
+    node.set_photo(&data)
+}
+
+#[tauri::command]
+async fn media(node: App<'_>, from: String, hash: String) -> Result<tauri::ipc::Response, String> {
+    node.media(&from, &hash).map(tauri::ipc::Response::new)
+}
+
+#[tauri::command]
+fn gifs(node: App) -> Result<Vec<String>, String> {
+    node.gifs()
+}
+
+#[tauri::command]
+fn keep_gif(node: App, hash: &str) -> Result<(), String> {
+    node.keep_gif(hash)
+}
+
+#[tauri::command]
+fn drop_gif(node: App, hash: &str) -> Result<(), String> {
+    node.drop_gif(hash)
+}
+
+#[tauri::command]
+async fn pick_gifs(window: WebviewWindow, node: App<'_>) -> Result<(), String> {
+    let picked = window.dialog().file().set_parent(&window).add_filter("GIF", &["gif"]).blocking_pick_files().unwrap_or_default();
+    let errors: Vec<String> = picked.into_iter().filter_map(|p| node.add_gif(&p.into_path().ok()?).err()).collect();
+    if errors.is_empty() { Ok(()) } else { Err(errors.join(" ")) }
 }
 
 #[tauri::command]
@@ -207,6 +258,11 @@ fn main() {
             open_window(app);
         }));
     }
+    // Di thread sendiri: membaca video tidak boleh menahan jendela.
+    app = app.register_asynchronous_uri_scheme_protocol("lihat", |ctx, req, done| {
+        let app = ctx.app_handle().clone();
+        std::thread::spawn(move || done.respond(preview::serve(&app, &req)));
+    });
     app.setup(move |app| {
         let dir = match test_dir {
             Some(d) => d,
@@ -216,17 +272,23 @@ fn main() {
         app.manage(notice::Notices::default());
         app.manage(call_window::CallWindow::default());
         app.manage(screen::Sharing::default());
+        app.manage(preview::Drafts::default());
         let notify = move |e: Event| match e {
             Event::Changed => drop(handle.emit("changed", ())),
             Event::Call(c) => drop(handle.emit("call", c)),
             Event::Progress { peer, uid, me, done } => {
                 drop(handle.emit("progress", serde_json::json!({ "peer": peer, "uid": uid, "me": me, "done": done })))
             }
+            Event::Typing { from, chat, on } => {
+                drop(handle.emit("typing", serde_json::json!({ "from": from, "chat": chat, "on": on })))
+            }
             Event::NewMessage { peer, name, text, remind } => notice::message(&handle, peer, name, text, remind),
         };
         let downloads = app.path().download_dir().unwrap_or_else(|_| dir.clone()).join("LAN Messenger");
         let node = tauri::async_runtime::block_on(Node::start(&dir, Ipv4Addr::UNSPECIFIED, true, downloads, notify))
             .map_err(|e| e as Box<dyn std::error::Error>)?;
+        node.starter_gifs();
+        live::watch_song(node.clone());
         startup::first_run(&node);
         let quiet = startup::quiet(&node);
         app.manage(node);
@@ -283,9 +345,11 @@ fn main() {
             std::thread::spawn(move || call_window::shrink(&app));
         }
     })
-    .invoke_handler(tauri::generate_handler![snapshot, messages, send, create_group, add_members, remove_member, leave_group, mark_read, set_name, add_ip, set_main_pc, signal, calls, log_call, call_window::set_in_call, call_window::set_mini, call_window::set_bar,
+    .invoke_handler(tauri::generate_handler![snapshot, messages, send, create_group, add_members, remove_member, leave_group, mark_read, set_name, add_ip, set_main_pc, signal, calls, log_call, call_window::set_in_call, call_window::set_mini, call_window::set_look,
         screen::screens, screen::screen_thumb, screen::screen_frame,
-        set_notify, set_remind, notice::notices, notice::notice_open, notice::notice_close, files, send_files,
+        set_notify, set_remind, set_search, notice::notices, notice::notice_open, notice::notice_close, files, send_files,
+        preview::draft_files, set_auto_media, typing, set_share_song,
+        set_photo, media, gifs, keep_gif, drop_gif, pick_gifs,
         pick_files, pick_folder, accept_file, cancel_file, open_file, startup::startup, startup::set_startup, update::check_update, update::install_update])
     .run(tauri::generate_context!())
     .expect("LAN Messenger gagal dijalankan");

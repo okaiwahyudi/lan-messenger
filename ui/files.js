@@ -14,7 +14,7 @@ const percent = (done, total) => (total ? Math.floor((done / total) * 100) : 100
 function fileText(f, online) {
   const wait = online ? 'Melanjutkan' : 'Terputus, dilanjutkan saat keduanya online';
   return {
-    offer: f.me ? (online ? 'Menunggu diterima' : 'Menunggu online') : 'Ingin mengirim file ini',
+    offer: f.me ? (online ? 'Menunggu diterima' : 'Menunggu online') : mediaKind(f.name) && f.size > AUTO_MAX ? 'Lebih dari 25 MB, perlu disetujui' : 'Ingin mengirim file ini',
     active: f.me ? 'Mengirim' : 'Menerima',
     paused: wait, done: f.me ? 'Terkirim' : 'Tersimpan', declined: 'Ditolak', cancelled: 'Dibatalkan', failed: 'Gagal. Minta dikirim ulang',
   }[f.state];
@@ -64,7 +64,7 @@ async function loadFiles() {
 
 const fromKey = (id) => { const [peer, uid, me] = id.split('/'); return { peer, uid, me: me === 'true' }; };
 const FILE_ACTIONS = {
-  attach: (peer) => invoke('pick_files', { peer }),
+  attach: async (peer) => offerFiles(peer, await invoke('pick_files')),
   fileAccept: (id) => invoke('accept_file', fromKey(id)),
   fileCancel: (id) => invoke('cancel_file', fromKey(id)),
   fileOpen: (id) => invoke('open_file', { ...fromKey(id), folder: false }),
@@ -82,5 +82,6 @@ function onDrop(paths) {
   if (!paths?.length) return;
   if (state.page !== 'chat' || !state.chat) return toast('Buka percakapan dulu, lalu seret filenya ke sana.');
   if (group(state.chat)) return toast('Kirim file ke grup belum bisa. Kirim lewat chat orangnya.');
-  invoke('send_files', { peer: state.chat, paths }).catch(toast);
+  const peer = state.chat;
+  invoke('draft_files', { paths }).then((list) => offerFiles(peer, list)).catch(toast);
 }

@@ -8,7 +8,7 @@ const isOnline = (id) => id === state.me.id || !!person(id)?.online;
 function groupLast(g) {
   if (!g.last) return '';
   if (g.last.status === 'note') return g.last.text;
-  return `${g.last.me ? 'Anda' : memberName(g, g.last.sender)}: ${g.last.text}`;
+  return `${g.last.me ? 'Anda' : memberName(g, g.last.sender)}: ${preview(g.last.text)}`;
 }
 
 function groupStatus({ got, read, total }) {
@@ -22,13 +22,13 @@ function groupMessageHtml(g, m, prev) {
   if (m.status === 'note') return `<p class="day">${esc(m.text)}</p>`;
   const named = !m.me && prev?.sender !== m.sender;
   return `<div class="msg ${m.me ? 'mine' : ''}">
-    ${named ? `<strong class="from from${parseInt(m.sender.slice(0, 4), 16) % 6}">${esc(memberName(g, m.sender))}</strong>` : ''}<p>${esc(m.text)}</p>
-    <small class="meta">${hour(m.ts)}${m.me ? ` · ${groupStatus(m.tally)}` : ''}</small></div>`;
+    ${named ? `<strong class="from from${parseInt(m.sender.slice(0, 4), 16) % 6}">${esc(memberName(g, m.sender))}</strong>` : ''}${textHtml(m, m.sender)}
+    <small class="meta">${hour(m.ts)}${m.me ? ` · ${groupStatus(m.tally)}` : ''}${keepHtml(m)}</small></div>`;
 }
 
 function groupHeadHtml(g) {
   const about = g.state === 'in' ? `${g.members.length} anggota · ${g.members.filter((m) => isOnline(m.id)).length} online` : 'Anda bukan anggota lagi';
-  return `${avatar(g)}<div class="grow"><h2>${esc(g.name)}</h2><small>${about}</small></div>${iconBtn('groupInfo', g.id, 'info', 'Info grup')}`;
+  return `${avatar(g)}<div class="grow"><h2>${esc(g.name)}</h2>${typingHtml(g) || `<small>${about}</small>`}</div>${iconBtn('groupInfo', g.id, 'info', 'Info grup')}`;
 }
 
 /* ---------- Kotak dialog ---------- */
@@ -48,7 +48,7 @@ const picked = () => [...document.querySelectorAll('#dialog .pick input:checked'
 function groupInfoHtml(g) {
   const inside = g.state === 'in';
   const boss = inside && g.owner === state.me.id;
-  const list = g.members.map(({ id }) => `<li class="pick">${avatar({ id, name: id === state.me.id ? state.me.name : memberName(g, id), online: isOnline(id) })}
+  const list = g.members.map(({ id }) => `<li class="pick">${avatar({ id, name: id === state.me.id ? state.me.name : memberName(g, id), online: isOnline(id), photo: id === state.me.id ? state.me.photo : person(id)?.photo })}
       <span class="grow"><strong>${esc(memberName(g, id))}</strong></span>
       ${id === g.owner ? '<span class="tag">Pengelola</span>' : boss ? `<button class="btn quiet" data-act="removeMember" data-id="${esc(id)}">Keluarkan</button>` : ''}</li>`).join('');
   return `<h2>${esc(g.name)}</h2><small>${inside ? `${g.members.length} anggota` : 'Anda bukan anggota lagi. Riwayat chat masih bisa dibaca.'}</small>

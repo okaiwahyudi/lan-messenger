@@ -17,10 +17,19 @@ beberapa jendela di satu PC. Chat grup (teks) juga selesai dan lulus uji yang sa
 - `src-tauri/src/groups.rs` + `ui/groups.js`: chat grup tanpa server. Pengirim mengantar sendiri ke
   tiap anggota (`group_out`); daftar anggota dari pengelola ber-`rev` dan dikirim ulang sampai
   dijawab (`group_tell`). Pesan grup ada di tabel `messages` dengan `peer` = ID grup (UUID).
+- `src-tauri/src/media.rs` + `ui/media.js`: foto profil, emoji, GIF. Isi foto dan GIF disimpan di
+  `%APPDATA%/.../media/<hash BLAKE3>`; yang dikirim hanya hash-nya, lalu penerima meminta isinya (`Want`,
+  `Media`, potongan). GIF adalah pesan teks biasa berakhiran `[gif:<hash>]` supaya jalan juga di grup,
+  antrean offline, dan terbaca di versi lama. `gifs/` berisi GIF awal buatan sendiri.
+- `src-tauri/src/preview.rs` + `ui/preview.js`: foto dan video di chat. Tampilan membacanya lewat protokol
+  `lihat`, yang hanya membuka gambar/video yang tercatat di chat atau baru dipilih untuk dikirim.
+- `src-tauri/src/live.rs` + `ui/live.js`: "sedang mengetik" dan lagu yang sedang didengar (dari kontrol media
+  Windows). Tidak disimpan, tidak diulang; versi lama mengabaikannya.
 - `src-tauri/src/link.rs`: enkripsi Noise XX. ID PC = kunci publiknya.
 - `src-tauri/src/notice.rs` + `ui/notice.*`: kotak notifikasi kuning, dan pengingat yang membuka
   aplikasi jika pesan belum dibalas (bawaan 15 menit). Bunyi ada di `ui/sounds/`.
-- `src-tauri/src/call_window.rs`: bar kecil di atas program lain dan tombol pintas selama panggilan.
+- `src-tauri/src/call_window.rs`: jendela kecil di atas program lain dan tombol pintas selama panggilan. Bentuknya
+  (`Look`: kartu panggilan masuk, video kecil, atau bar) dipilih `lookOf` di `call.js`.
 - `src-tauri/src/screen.rs`: mengambil gambar layar (GDI) untuk Bagikan layar. `getDisplayMedia`
   tidak dipakai: jendela pilihannya tidak pernah muncul di WebView2 159 dan mengunci tombol.
 - `src-tauri/src/upstream.rs`: jaringan di atas router sendiri (dua router bertingkat). PC di dalam bertanya
@@ -35,6 +44,7 @@ beberapa jendela di satu PC. Chat grup (teks) juga selesai dan lulus uji yang sa
 - Uji: `cargo test`
 - Bangun: `cargo build --release` -> `target/release/lan-messenger.exe`
 - Dua jendela di satu PC: isi `LANMSG_DATA_DIR` dengan folder berbeda untuk tiap jendela.
+  Isi juga `LANMSG_UJI_PORT` (misalnya 100) supaya PC uji tidak masuk ke kontak orang di kantor.
   Bila memakai argumen WebView2 khusus, bedakan juga `WEBVIEW2_USER_DATA_FOLDER`.
 
 ## Merilis versi baru
@@ -55,11 +65,12 @@ beberapa jendela di satu PC. Chat grup (teks) juga selesai dan lulus uji yang sa
 - Pilihan "Langsung nyala" (bawaan) hanya untuk panggilan yang ditekan pengguna: menelepon,
   Terima, atau Ctrl+Alt+T. Tidak berlaku untuk auto answer.
 - Tombol X hanya menyembunyikan ke tray. Keluar lewat menu ikon tray. Selama panggilan,
-  X dan minimize berarti bar kecil, atau minimize biasa jika pengguna memilih "Disembunyikan".
+  X dan minimize berarti bentuk kecil, atau minimize biasa jika pengguna memilih "Disembunyikan".
 - Bar tidak boleh merebut fokus dari game (`set_focusable(false)`), dan selalu tampil selama
   layar dibagikan. Tombol pintas hanya dipesan selama panggilan.
 - Kotak notifikasi dan pengingat tidak boleh merebut ketikan dari program lain. Untuk tahu
   jendela sedang dipakai, pakai `in_use`, bukan `is_focused` atau `document.hasFocus`.
+- Lagu: bawaannya mati. Browser hanya ikut jika dipilih, karena judul video bisa bersifat pribadi.
 - Chat saat panggilan memakai halaman chat yang sama (kelas `call-chat`), bukan salinan.
 - `additionalBrowserArgs` di `tauri.conf.json` wajib: suara tanpa klik dan alamat IP
   asli di WebRTC (tanpa itu auto answer gagal).
@@ -67,7 +78,12 @@ beberapa jendela di satu PC. Chat grup (teks) juga selesai dan lulus uji yang sa
   yang dikenalnya. Jika pengelola keluar, grup diteruskan ke anggota lain. PC versi 0.3.0 ke
   bawah tidak menampilkan grup sampai diperbarui. Grup tidak memicu pengingat belum dibalas.
 - Jangan memanggil `notify` saat memegang kunci `groups`: notifikasi menunggu utas utama.
-- File: harus disetujui penerima. Nama dari PC lain selalu lewat `safe_name`.
+- PC di WiFi atau VLAN lain tidak terdengar siarannya. Alamat terakhir kontak dicoba tiap 15 detik
+  (`redial_contacts`), PC yang tersambung saling memperkenalkan kontaknya (`Wire::Peers`, hanya ID
+  dan alamat), dan jaringan tempat kontak berada diperiksa lewat TCP tiap 5 menit, juga saat kontaknya online (`search`, bisa dimatikan).
+  Cukup satu PC penghubung antar jaringan; yang pertama perlu diisi IP-nya sekali di Kontak.
+- File: harus disetujui penerima, kecuali foto dan video sampai 25 MB (bisa dimatikan; paling banyak 500 MB
+  per jam dari satu orang). Nama dari PC lain selalu lewat `safe_name`.
 
 ## Urutan pembuatan
 1. Penemuan pengguna dan chat (selesai)

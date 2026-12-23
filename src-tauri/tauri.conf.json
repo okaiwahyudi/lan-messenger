@@ -7,7 +7,7 @@
     "withGlobalTauri": true,
     "windows": [{ "label": "main", "title": "LAN Messenger", "width": 1080, "height": 700, "minWidth": 480, "minHeight": 480, "visible": false,
       "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,WebRtcHideLocalIpsWithMdns --autoplay-policy=no-user-gesture-required" }],
-    "security": { "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost" }
+    "security": { "csp": "default-src 'self'; img-src 'self' blob: http://lihat.localhost; media-src 'self' http://lihat.localhost; connect-src ipc: http://ipc.localhost" }
   },
   "bundle": { "active": true, "targets": ["nsis"], "createUpdaterArtifacts": true, "icon": ["icons/icon.ico"], "publisher": "Okai",
     "windows": { "nsis": { "installMode": "currentUser", "installerIcon": "icons/icon.ico",

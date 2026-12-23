@@ -13,6 +13,7 @@
   </nav>
   <div class="page" id="page"></div>
   <div class="call" id="call" role="dialog" aria-label="Panggilan" hidden>
+    <button class="shrink" id="shrink" data-act="shrink" hidden></button>
     <video id="remote-video" autoplay playsinline muted hidden></video>
     <div class="call-body" id="call-body"></div>
     <video id="self-video" autoplay playsinline muted hidden></video>
@@ -20,10 +21,14 @@
   </div>
   <div class="bar" id="bar" role="dialog" aria-label="Panggilan"></div>
   <dialog id="dialog"></dialog>
+  <dialog id="viewer" class="viewer" aria-label="Gambar dan video"></dialog>
   <div class="toast" id="toast" role="status"></div>
   <script src="sound.js"></script>
   <script src="call.js"></script>
   <script src="files.js"></script>
+  <script src="media.js"></script>
+  <script src="live.js"></script>
+  <script src="preview.js"></script>
   <script src="groups.js"></script>
   <script src="app.js"></script>
 </body>

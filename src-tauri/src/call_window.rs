@@ -1,6 +1,7 @@
-//! Perilaku jendela selama panggilan: bar kecil di atas program lain, dan tombol pintas.
+//! Perilaku jendela selama panggilan: bentuk kecil di atas program lain, dan tombol pintas.
 
 use crate::in_use;
+use serde::Deserialize;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Mutex,
@@ -20,6 +21,24 @@ const GAP: i32 = 10;
 /// Tombol pintas dan aksinya di call.js.
 const KEYS: [(&str, &str); 3] = [("Ctrl+Alt+T", "answer"), ("Ctrl+Alt+M", "mic"), ("Ctrl+Alt+E", "hangup")];
 
+/// Bentuk jendela selama pengguna di program lain. Dipilih oleh call.js.
+#[derive(Deserialize, Clone, Copy, Default, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Look {
+    /// Satu baris di kanan atas.
+    #[default]
+    Bar,
+    /// Panggilan masuk, besar di kanan bawah.
+    Ring,
+    /// Video kecil di kanan bawah. Bisa diubah ukurannya.
+    Pip,
+}
+const RING: LogicalSize<f64> = LogicalSize::new(380.0, 440.0);
+const PIP: LogicalSize<f64> = LogicalSize::new(360.0, 225.0);
+const PIP_MIN: LogicalSize<f64> = LogicalSize::new(240.0, 150.0);
+
+type Place = (PhysicalPosition<i32>, PhysicalSize<u32>);
+
 struct Before {
     position: PhysicalPosition<i32>,
     size: PhysicalSize<u32>,
@@ -34,7 +53,10 @@ pub struct CallWindow {
     /// Pilihan pengguna: tidak menampilkan apa pun saat ia di program lain.
     hide: AtomicBool,
     width: Mutex<f64>,
-    /// Terisi selama jendela menjadi bar kecil.
+    look: Mutex<Look>,
+    /// Letak dan ukuran video kecil yang terakhir diatur pengguna.
+    pip: Mutex<Option<Place>>,
+    /// Terisi selama jendela mengecil.
     mini: Mutex<Option<Before>>,
 }
 
@@ -46,7 +68,45 @@ fn bar_size(app: &AppHandle) -> LogicalSize<f64> {
     LogicalSize::new(*app.state::<CallWindow>().width.lock().unwrap(), BAR_HEIGHT)
 }
 
-/// Mengecilkan jendela panggilan jadi bar di pojok kanan atas, selalu di depan program lain
+/// Memberi jendela kecil ukuran dan letak sesuai bentuknya.
+fn place(app: &AppHandle, w: &WebviewWindow) -> tauri::Result<()> {
+    let s = app.state::<CallWindow>();
+    let look = *s.look.lock().unwrap();
+    let (size, min) = match look {
+        Look::Bar => (bar_size(app), LogicalSize::new(120.0, 30.0)),
+        Look::Ring => (RING, RING),
+        Look::Pip => (PIP, PIP_MIN),
+    };
+    w.set_min_size(Some(min))?;
+    w.set_resizable(look == Look::Pip)?;
+    let last = s.pip.lock().unwrap().filter(|(at, _)| {
+        // Monitornya bisa saja sudah dicabut.
+        look == Look::Pip && w.monitor_from_point(at.x as f64 + 20.0, at.y as f64 + 20.0).is_ok_and(|m| m.is_some())
+    });
+    if let Some((at, size)) = last {
+        w.set_position(at)?;
+        return w.set_size(size);
+    }
+    w.set_size(size)?;
+    let Some(m) = w.current_monitor()?.or(w.primary_monitor()?) else { return Ok(()) };
+    let (area, px) = (m.work_area(), size.to_physical::<i32>(m.scale_factor()));
+    // Tepi luar jendela sedikit lebih lebar daripada yang terlihat.
+    let edge = (w.outer_size()?.width as i32 - w.inner_size()?.width as i32) / 2;
+    let gap = if look == Look::Bar { GAP } else { GAP * 2 };
+    let y = if look == Look::Bar { gap } else { area.size.height as i32 - px.height - edge - gap };
+    w.set_position(PhysicalPosition::new(area.position.x + area.size.width as i32 - px.width - edge - gap, area.position.y + y))
+}
+
+/// Dipanggil sebelum meninggalkan bentuk video kecil.
+fn keep_pip(app: &AppHandle, w: &WebviewWindow) -> tauri::Result<()> {
+    let s = app.state::<CallWindow>();
+    if *s.look.lock().unwrap() == Look::Pip {
+        *s.pip.lock().unwrap() = Some((w.outer_position()?, w.inner_size()?));
+    }
+    Ok(())
+}
+
+/// Mengecilkan jendela panggilan di pojok layar, selalu di depan program lain
 /// tanpa merebut ketikan. Jika pengguna memilih disembunyikan, cukup diminimize.
 pub fn shrink(app: &AppHandle) -> tauri::Result<()> {
     let s = app.state::<CallWindow>();
@@ -70,19 +130,8 @@ pub fn shrink(app: &AppHandle) -> tauri::Result<()> {
     }
     let before = Before { position: w.outer_position()?, size: w.inner_size()?, maximized, tray };
     *s.mini.lock().unwrap() = Some(before);
-    w.set_min_size(Some(LogicalSize::new(120.0, 30.0)))?;
     w.set_decorations(false)?;
-    let size = bar_size(app);
-    w.set_size(size)?;
-    if let Some(m) = w.current_monitor()?.or(w.primary_monitor()?) {
-        let (area, px) = (m.work_area(), size.to_physical::<i32>(m.scale_factor()));
-        // Tepi luar jendela sedikit lebih lebar daripada yang terlihat.
-        let edge = (w.outer_size()?.width as i32 - w.inner_size()?.width as i32) / 2;
-        w.set_position(PhysicalPosition::new(
-            area.position.x + area.size.width as i32 - px.width - edge - GAP,
-            area.position.y + GAP,
-        ))?;
-    }
+    place(app, &w)?;
     w.set_always_on_top(true)?;
     app.emit_to("main", "mini", true)?;
     w.show()?;
@@ -97,7 +146,9 @@ pub fn shrink(app: &AppHandle) -> tauri::Result<()> {
 
 fn restore(app: &AppHandle, w: &WebviewWindow) -> tauri::Result<Option<Before>> {
     let Some(b) = app.state::<CallWindow>().mini.lock().unwrap().take() else { return Ok(None) };
+    keep_pip(app, w)?;
     w.set_always_on_top(false)?;
+    w.set_resizable(true)?;
     w.set_decorations(true)?;
     w.set_min_size(Some(MIN))?;
     w.set_size(b.size)?;
@@ -126,15 +177,24 @@ pub async fn set_mini(app: AppHandle, on: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Lebar bar mengikuti isinya. Tepi kanannya tetap di tempat.
+/// Mengganti bentuk kecilnya. Lebar bar mengikuti isinya, dan tepi kanannya tetap di tempat.
 #[tauri::command]
-pub async fn set_bar(app: AppHandle, width: f64, hide: bool) -> Result<(), String> {
+pub async fn set_look(app: AppHandle, look: Look, width: f64, hide: bool) -> Result<(), String> {
     let s = app.state::<CallWindow>();
     s.hide.store(hide, Ordering::Relaxed);
     let old = std::mem::replace(&mut *s.width.lock().unwrap(), width.clamp(150.0, 600.0));
     let small = s.mini.lock().unwrap().is_some();
-    let Some(w) = app.get_webview_window("main").filter(|_| small && old != width) else { return Ok(()) };
+    let was = *s.look.lock().unwrap();
+    let Some(w) = app.get_webview_window("main").filter(|_| small && (was != look || look == Look::Bar && old != width)) else {
+        *s.look.lock().unwrap() = look;
+        return Ok(());
+    };
     let work = || -> tauri::Result<()> {
+        if was != look {
+            keep_pip(&app, &w)?;
+            *s.look.lock().unwrap() = look;
+            return place(&app, &w);
+        }
         let (at, before) = (w.outer_position()?, w.inner_size()?);
         let size = bar_size(&app).to_physical::<i32>(w.scale_factor()?);
         w.set_position(PhysicalPosition::new(at.x + before.width as i32 - size.width, at.y))?;
@@ -143,7 +203,7 @@ pub async fn set_bar(app: AppHandle, width: f64, hide: bool) -> Result<(), Strin
     work().map_err(|e| e.to_string())
 }
 
-/// Panggilan mulai: jendela muncul, atau menjadi bar kecil jika pengguna sedang di program lain.
+/// Panggilan mulai: jendela muncul, atau mengecil di pojok jika pengguna sedang di program lain.
 /// Selesai: kembali seperti semula. Mengembalikan tombol pintas yang sudah dipakai program lain.
 #[tauri::command]
 pub async fn set_in_call(app: AppHandle, on: bool, keys: bool) -> Result<Vec<&'static str>, String> {

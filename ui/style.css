@@ -170,6 +170,10 @@ progress::-webkit-progress-value { background: var(--blue); border-radius: 3px; 
 .ctl:disabled { opacity: .5; }
 .set label .hint { max-width: 460px; }
 .set select { max-width: 320px; }
+.phone-qr { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 16px 0; border-bottom: 1px solid var(--line); }
+.phone-qr svg { width: 196px; height: 196px; flex: none; border: 1px solid var(--line); border-radius: 8px; background: #fff; fill: #000; stroke: none; shape-rendering: crispEdges; }
+.phone-qr > div { flex: 1; min-width: 240px; } .phone-qr ol { display: grid; gap: 6px; padding-left: 20px; margin-bottom: 10px; }
+.phone-qr li strong { font-size: 18px; letter-spacing: .12em; }
 
 /* Grup */
 .from { display: block; margin-bottom: 2px; font-size: 12px; color: light-dark(#2f5f9e, #8fbcff); }

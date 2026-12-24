@@ -36,6 +36,11 @@ fn plain(m: &Message) -> bool {
 impl Node {
     /// Mengantre satu perubahan untuk semua orang di percakapan itu, lalu mengirimnya ke yang online.
     fn change(&self, chat: &str, uid: &str, kind: &str, body: &str) -> Result<(), String> {
+        if chat == self.id {
+            // Chat ke diri sendiri: tidak ada orang lain yang perlu diberi tahu.
+            (self.notify)(Event::Changed);
+            return Ok(());
+        }
         let (group, to) = if is_group(chat) {
             let g = self.store.group(chat).map_err(text)?.filter(|g| g.state == "in").ok_or("Anda bukan anggota grup ini lagi.")?;
             (chat.to_string(), g.others(&self.id))
@@ -57,8 +62,9 @@ impl Node {
         }
     }
 
+    /// Di chat diri sendiri, yang ditulis dari HP juga milik sendiri.
     fn own(&self, chat: &str, uid: &str) -> Result<Message, String> {
-        self.store.message(chat, uid).map_err(text)?.filter(|m| m.me).ok_or("Hanya pesan Anda sendiri yang bisa diubah.".into())
+        self.store.message(chat, uid).map_err(text)?.filter(|m| m.me || chat == self.id).ok_or("Hanya pesan Anda sendiri yang bisa diubah.".into())
     }
 
     pub fn edit_message(&self, chat: &str, uid: &str, body: &str) -> Result<(), String> {
@@ -74,7 +80,7 @@ impl Node {
             return Ok(());
         }
         self.can_change(chat)?;
-        self.store.edit(chat, uid, true, "", body).map_err(text)?;
+        self.store.edit(chat, uid, m.me, &m.sender, body).map_err(text)?;
         self.change(chat, uid, "edit", body)
     }
 
@@ -82,6 +88,11 @@ impl Node {
     fn can_change(&self, chat: &str) -> Result<(), String> {
         let ok = !is_group(chat) || self.store.group(chat).map_err(text)?.is_some_and(|g| g.state == "in");
         if ok { Ok(()) } else { Err("Anda bukan anggota grup ini lagi.".into()) }
+    }
+
+    /// Kontak yang dikenal, atau grup yang masih diikuti.
+    pub(crate) fn can_send(&self, chat: &str) -> Result<(), String> {
+        if is_group(chat) || self.store.has_contact(chat).map_err(text)? { self.can_change(chat) } else { Err("Kontak tidak ditemukan.".into()) }
     }
 
     /// Emoji kosong mencabut reaksi.
@@ -97,7 +108,7 @@ impl Node {
 
     /// `all`: hapus untuk semua orang. Selain itu hanya hilang di PC ini.
     pub fn delete_message(&self, chat: &str, uid: &str, all: bool) -> Result<(), String> {
-        if all {
+        if all && chat != self.id {
             self.own(chat, uid)?;
             self.can_change(chat)?;
             self.stop_file(chat, uid, true);
@@ -185,7 +196,8 @@ impl Node {
 
     /* ---------- Teruskan ---------- */
 
-    pub fn forward(self: &Arc<Self>, chat: &str, uid: &str, to: &[String]) -> Result<(), String> {
+    /// `phone`: nama HP yang meneruskannya, atau None jika dari PC ini.
+    pub fn forward(self: &Arc<Self>, chat: &str, uid: &str, to: &[String], phone: Option<&str>) -> Result<(), String> {
         let m = self.store.message(chat, uid).map_err(text)?.ok_or("Pesan itu sudah tidak ada.")?;
         let mut path = None;
         if m.file.is_some() {
@@ -199,7 +211,7 @@ impl Node {
         }
         let errors: Vec<String> = to.iter().filter_map(|id| match &path {
             Some(p) => self.send_path(id, p, None).err(),
-            None => self.reply(id, &m.text, None).err(),
+            None => self.say_from(id, &m.text, None, false, phone).err(),
         }).collect();
         if errors.is_empty() { Ok(()) } else { Err(errors.join(" ")) }
     }
@@ -369,7 +381,7 @@ mod tests {
         until("video otomatis", || last(&b, &g).file.is_some_and(|f| f.state == "done")).await;
         // Diteruskan ke chat pribadi oleh penerimanya.
         let clip_uid = last(&b, &g).uid;
-        b.forward(&g, &clip_uid, &[a.id.clone()]).unwrap();
+        b.forward(&g, &clip_uid, &[a.id.clone()], None).unwrap();
         until("diteruskan", || last_name(&a, &b.id) == "klip.mp4").await;
         // Dihapus untuk semua: pesannya hilang, file yang sudah tersimpan tetap ada.
         let saved = b.received_path(&g, &clip_uid).unwrap();

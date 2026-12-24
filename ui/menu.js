@@ -22,11 +22,18 @@ function openMenu(uid, x, y) {
   if (!m || m.status === 'note') return;
   const can = !$('#composer').hidden;
   const item = (act, ic, label, cls = '') => `<button type="button" class="${cls}" data-act="${act}" data-id="${esc(uid)}">${icon(ic)}${label}</button>`;
+  // File yang sudah ada di PC ini: yang diterima, atau yang dikirim dari sini.
+  const key = m.file && (m.me || m.file.state === 'done') ? esc(fileKey(state.chat, uid, m.me)) : '';
+  const file = (act, ic, label) => `<button type="button" data-act="${act}" data-id="${key}">${icon(ic)}${label}</button>`;
+  const photo = photoOf(m.text);
   const mine = m.reacts?.find(([who]) => who === state.me.id)?.[1];
   msgMenu.innerHTML = m.gone ? item('askDelete', 'trash', 'Hapus', 'bad') : `
     ${can ? `<div class="react-row">${REACTIONS.map((e) => `<button type="button" data-act="react" data-id="${esc(`${uid}/${e}`)}" aria-pressed="${e === mine}" aria-label="Reaksi ${e}">${e}</button>`).join('')}</div>` : ''}
     ${can ? item('reply', 'reply', 'Balas') : ''}
     ${special(m) ? '' : item('copyText', 'copy', 'Salin')}
+    ${photo || (key && mediaKind(m.text) === 'image') ? item('copyImage', 'copy', 'Salin gambar') : ''}
+    ${key ? file('fileOpen', 'arrow', 'Buka') + file('fileFolder', 'folder', 'Buka folder') : ''}
+    ${photo ? `<button type="button" data-act="savePhoto" data-id="${photo}">${icon('folder')}Simpan ke folder</button>` : ''}
     ${item('askForward', 'forward', 'Teruskan')}
     ${m.me && can && !special(m) ? item('editMsg', 'pencil', 'Edit') : ''}
     ${item('askDelete', 'trash', 'Hapus', 'bad')}`;
@@ -66,6 +73,19 @@ const MENU_ACTIONS = {
     await navigator.clipboard.writeText(state.messages.find((m) => m.uid === uid).text);
     toast('Pesan disalin');
   },
+  copyImage: async (uid) => {
+    const m = state.messages.find((v) => v.uid === uid);
+    const hash = photoOf(m.text);
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.src = `${lookAt(hash ? `m/${hash}` : `f/${fileKey(state.chat, uid, m.me)}`)}?salin`;
+    try { await img.decode(); } catch { throw new Error('Gambar ini tidak bisa disalin.'); }
+    const c = Object.assign(document.createElement('canvas'), { width: img.naturalWidth, height: img.naturalHeight });
+    c.getContext('2d').drawImage(img, 0, 0);
+    const png = await new Promise((r) => { c.toBlob(r, 'image/png'); });
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+    toast('Gambar disalin');
+  },
   editMsg: (uid) => {
     replies.delete(state.chat);
     edits.set(state.chat, uid);
@@ -76,18 +96,22 @@ const MENU_ACTIONS = {
   },
   askDelete: (uid) => {
     const m = state.messages.find((v) => v.uid === uid);
-    const all = m.me && !m.gone && !$('#composer').hidden;
+    const own = isOwn(state.chat);
+    const all = m.me && !m.gone && !own && !$('#composer').hidden;
     const done = m.file && !m.me && m.file.state === 'done';
     openDialog(`<h2>Hapus pesan ini?</h2>
-      <p class="field">${all ? 'Hapus untuk semua orang juga menghilangkannya dari chat mereka, kecuali yang aplikasinya belum diperbarui.' : 'Pesan ini hanya hilang di PC Anda.'}${done || (all && m.file) ? ' File yang sudah tersimpan di folder tidak ikut terhapus.' : ''}</p>
+      <p class="field">${all ? 'Hapus untuk semua orang juga menghilangkannya dari chat mereka, kecuali yang aplikasinya belum diperbarui.' : own ? 'Pesan ini juga hilang dari chat di HP.' : 'Pesan ini hanya hilang di PC Anda.'}${done || (all && m.file) ? ' File yang sudah tersimpan di folder tidak ikut terhapus.' : ''}</p>
       <div class="ends"><button class="btn quiet" data-act="closeDialog">Batal</button>
-        <button class="btn ${all ? 'quiet bad' : 'danger'}" data-act="deleteMine" data-id="${esc(uid)}">Hapus untuk saya</button>
+        <button class="btn ${all ? 'quiet bad' : 'danger'}" data-act="deleteMine" data-id="${esc(uid)}">${own ? 'Hapus' : 'Hapus untuk saya'}</button>
         ${all ? `<button class="btn danger" data-act="deleteAll" data-id="${esc(uid)}">Hapus untuk semua</button>` : ''}</div>`);
   },
   deleteMine: (uid) => removeMessage(uid, false),
   deleteAll: (uid) => removeMessage(uid, true),
   askDeleteChat: (id) => {
     const g = group(id);
+    if (isOwn(id)) return openDialog(`<h2>Hapus semua isi chat ini?</h2>
+      <p class="field">Catatan dan pesannya hilang di PC ini dan di HP, dan tidak bisa dikembalikan. File yang sudah tersimpan tidak ikut terhapus.</p>
+      <div class="ends"><button class="btn quiet" data-act="closeDialog">Batal</button><button class="btn danger" data-act="deleteChat" data-id="${esc(id)}">Hapus chat</button></div>`);
     openDialog(`<h2>Hapus chat dengan ${esc(chatWith(id).name)}?</h2>
       <p class="field">Semua pesannya hilang di PC ini dan tidak bisa dikembalikan. ${!g ? 'Kontaknya tetap ada.' : g.state === 'in' ? 'Anda tetap menjadi anggota grup.' : 'Grupnya juga hilang dari daftar.'} Chat di PC lain dan file yang sudah tersimpan tidak ikut terhapus.</p>
       <div class="ends"><button class="btn quiet" data-act="closeDialog">Batal</button><button class="btn danger" data-act="deleteChat" data-id="${esc(id)}">Hapus chat</button></div>`);
@@ -110,7 +134,7 @@ const MENU_ACTIONS = {
   askForward: (uid) => {
     const groups = state.groups.filter((g) => g.state === 'in');
     openDialog(`<form id="forward-form" data-id="${esc(uid)}"><h2>Teruskan ke</h2>
-      <div class="picks">${pickHtml([...groups, ...state.people])}</div>
+      <div class="picks">${pickHtml([state.own, ...groups, ...state.people].filter((p) => !isOwn(p.id) || !isOwn(state.chat)))}</div>
       <div class="ends"><button class="btn quiet" type="button" data-act="closeDialog">Batal</button><button class="btn">Teruskan</button></div></form>`);
   },
 };

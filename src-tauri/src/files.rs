@@ -125,13 +125,18 @@ pub(crate) fn free_path(dir: &Path, name: &str) -> PathBuf {
 }
 
 /// Nama yang aman dan ukurannya, atau alasan kenapa tidak bisa dikirim.
-fn readable(path: &Path) -> Result<(String, u64), String> {
+pub(crate) fn readable(path: &Path) -> Result<(String, u64), String> {
     let name = safe_name(&path.file_name().unwrap_or_default().to_string_lossy());
     let meta = fs::metadata(path).map_err(|_| format!("{name} tidak bisa dibaca."))?;
     if !meta.is_file() {
         return Err(format!("{name} adalah folder. Jadikan ZIP dulu, lalu kirim."));
     }
     Ok((name, meta.len()))
+}
+
+/// Tanda "dari jaringan lain", supaya Windows memeriksa program sebelum dijalankan.
+pub(crate) fn from_outside(path: &Path) {
+    let _ = fs::write(format!("{}:Zone.Identifier", path.display()), "[ZoneTransfer]\r\nZoneId=3\r\n");
 }
 
 fn hash_file(path: &Path) -> io::Result<String> {
@@ -147,7 +152,7 @@ enum Sent {
 }
 
 impl Node {
-    fn progress(&self, peer: &str, uid: &str, me: bool, done: u64) {
+    pub(crate) fn progress(&self, peer: &str, uid: &str, me: bool, done: u64) {
         (self.notify)(Event::Progress { peer: peer.into(), uid: uid.into(), me, done });
     }
 
@@ -168,6 +173,9 @@ impl Node {
 
     /// Mengirim file ke orang atau grup. Di grup, foto sampai 25 MB langsung tampil dan disimpan di folder media.
     pub fn send_path(&self, chat: &str, path: &Path, re: Option<&str>) -> Result<(), String> {
+        if chat == self.id {
+            return self.note_file(path);
+        }
         if !is_group(chat) {
             return self.send_file(chat, path);
         }
@@ -356,8 +364,7 @@ impl Node {
         }
         let path = free_path(part.parent().ok_or("folder tidak dikenal")?, &f.name);
         fs::rename(&part, &path)?;
-        // Tanda "dari jaringan lain", supaya Windows memeriksa program sebelum dijalankan.
-        let _ = fs::write(format!("{}:Zone.Identifier", path.display()), "[ZoneTransfer]\r\nZoneId=3\r\n");
+        from_outside(&path);
         self.store.set_path(peer, false, uid, &path.to_string_lossy())?;
         if self.store.close(peer, false, uid, "done")? {
             self.tell(&self.store.file(peer, false, uid)?.ok_or("file tidak dikenal")?);
@@ -375,8 +382,11 @@ impl Node {
     }
 
     /// Menutup kiriman dari sisi ini dan memberi tahu lawan.
-    fn close_file(&self, peer: &str, me: bool, uid: &str, state: &str) {
+    pub(crate) fn close_file(&self, peer: &str, me: bool, uid: &str, state: &str) {
         self.drop_file(peer, me, uid, state);
+        if peer == self.id {
+            return;
+        }
         if let Ok(Some(f)) = self.store.file(peer, me, uid) {
             if f.state == state {
                 self.tell(&f);

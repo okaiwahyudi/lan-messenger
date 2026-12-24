@@ -14,11 +14,16 @@ const showable = (f) => mediaKind(f.name) && (f.me || f.state === 'done') && !br
 // f: { peer, uid, me, name, size, state }
 // m: pesannya. `name`: nama pengirim di grup, sudah berupa HTML.
 function fileMessageHtml(f, m, name = '') {
+  const own = isOwn(f.peer);
   const shell = (cls, body, meta) => `<div class="msg ${cls} ${m.me ? 'mine' : ''}" data-uid="${esc(m.uid)}">${toolsHtml(m)}${name}${quoteHtml(m)}${body}
-    <small class="meta">${hour(m.ts)}${meta}</small>${reactsHtml(m)}</div>`;
+    <small class="meta">${own ? ownFrom(m) : ''}${hour(m.ts)}${meta}</small>${reactsHtml(m)}</div>`;
   const tally = m.tally ? ` · ${groupStatus(m.tally)}` : '';
   if (!showable(f)) return shell('file-msg', `<div class="file-card">${fileHtml(f)}</div>`, tally);
   const key = esc(fileKey(f.peer, f.uid, f.me));
+  if (own) {
+    const text = f.me && fileText(f);
+    return shell(isVoice(f.name) ? 'voice-msg' : 'media', isVoice(f.name) ? voiceHtml(f) : shotHtml(f), text ? ` · ${text}` : '');
+  }
   const live = ['offer', 'active', 'paused'].includes(f.state);
   const done = progress[fileKey(f.peer, f.uid, f.me)] ?? 0;
   const moving = f.state === 'active' ? ` <span data-percent="${f.uid}/${f.me}">${percent(done, f.size)}%</span>` : '';

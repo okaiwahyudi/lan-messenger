@@ -20,7 +20,7 @@ const replies = new Map(); // percakapan -> uid pesan yang sedang dibalas, atau 
 const urgents = new Set(); // percakapan yang pesan berikutnya ditandai penting
 
 const nameIn = (chat, id) => {
-  if (id === state.me.id) return 'Anda';
+  if (id === state.me.id || isOwn(chat)) return 'Anda';
   const g = group(chat);
   return g ? memberName(g, id) : person(id)?.name ?? 'Tidak dikenal';
 };
@@ -41,8 +41,8 @@ function drawReply() {
   if (!bar) return;
   const editing = edits.get(state.chat);
   const urgent = urgents.has(state.chat);
-  $('#composer [data-act="urgent"]').setAttribute('aria-pressed', urgent);
-  $('#text').placeholder = urgent ? 'Tulis pesan penting' : 'Tulis pesan';
+  $('#composer [data-act="urgent"]')?.setAttribute('aria-pressed', urgent);
+  $('#text').placeholder = isOwn(state.chat) ? 'Tulis pesan untuk diri sendiri' : urgent ? 'Tulis pesan penting' : 'Tulis pesan';
   const { song } = (!editing && replies.get(state.chat)) || {};
   const m = state.messages.find((x) => x.uid === (editing ?? replies.get(state.chat)) && !x.gone);
   const stay = keepEnd();

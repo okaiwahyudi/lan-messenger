@@ -711,6 +711,21 @@ impl Store {
         Ok(list)
     }
 
+    /// Pesan terakhir, urutannya, dan jumlah yang belum dibaca di satu percakapan.
+    pub fn chat_summary(&self, peer: &str) -> Db<(Option<Message>, i64, i64)> {
+        summary(&self.db(), peer)
+    }
+
+    /// File dari HP sudah lengkap: sekarang pesannya dihitung belum dibaca.
+    pub fn mark_new(&self, peer: &str, uid: &str) -> Db<()> {
+        self.db().execute("UPDATE messages SET status='new' WHERE peer=? AND mine=0 AND uid=?", [peer, uid]).map(drop)
+    }
+
+    /// File yang dikirim PC ini ke chat diri sendiri sudah diambil dari HP.
+    pub fn taken(&self, me: &str, uid: &str) -> Db<bool> {
+        self.db().execute("UPDATE files SET state='taken' WHERE peer=? AND mine=1 AND uid=? AND state='done'", [me, uid]).map(|n| n > 0)
+    }
+
     /* ---------- Grup ---------- */
 
     pub fn group(&self, id: &str) -> Db<Option<Group>> {

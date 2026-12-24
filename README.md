@@ -59,7 +59,7 @@ WA tetap cocok untuk menghubungi orang di luar kantor. LAN Messenger dibuat untu
 | Nomor HP | **Tidak perlu** | Wajib |
 | Telepon tersambung otomatis dari PC pilihan | **Bisa** | Tidak bisa |
 | Menghubungi orang di luar kantor | Tidak bisa | **Bisa** |
-| Dipakai di HP | Belum bisa | **Bisa** |
+| Dipakai di HP | Bisa, di WiFi kantor yang sama | **Bisa** |
 
 </details>
 
@@ -119,7 +119,9 @@ Pastikan aplikasinya terbuka di kedua PC, jaringannya sama, dan diizinkan di Win
 
 <details><summary><b>Ada versi HP?</b></summary>
 
-Belum. Saat ini hanya untuk Windows.
+Ada, mulai versi 0.8.0, tanpa memasang aplikasi. Di PC, buka menu **HP**, lalu pindai kode QR dengan kamera HP. Dari Safari atau Chrome Anda bisa chat, mengirim foto dan file, serta mengatur grup.
+
+HP harus berada di jaringan yang sama, dan PC Anda harus tetap menyala dengan LAN Messenger terbuka. Telepon dari HP belum bisa, dan tidak ada notifikasi saat HP terkunci.
 
 </details>
 
@@ -130,4 +132,4 @@ Butuh Rust dan Visual Studio Build Tools (C++).
     cargo build --release
 
 Untuk membuat Setup, lihat `rilis.ps1`. Setelah memasang di tiap PC,
-izinkan di Windows Firewall untuk jaringan Private (UDP 47800, TCP 47801).
+izinkan di Windows Firewall untuk jaringan Private (UDP 47800, TCP 47801, dan TCP 47802 untuk HP).

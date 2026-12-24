@@ -59,6 +59,22 @@ beberapa jendela di satu PC. Chat grup juga selesai dan lulus uji yang sama. Bel
 - `src-tauri/src/startup.rs`: mulai otomatis bersama Windows (registry HKCU Run, argumen `--tray`).
   Dinyalakan sekali untuk aplikasi yang dipasang lewat Setup, lalu mengikuti pilihan di Pengaturan.
 - `src-tauri/src/update.rs`: tombol Update lewat GitHub Releases (tauri-plugin-updater).
+- `src-tauri/src/phone.rs` + `hp/` + `ui/phone.js`: LAN Messenger di browser HP (Safari/Chrome), tanpa aplikasi dan
+  tanpa internet. PC melayani halaman `hp/` di TCP 47802 (`tcp_port() + 1`), hanya untuk alamat lokal, dan hanya
+  terbuka selama kode QR tampil di menu HP atau ada HP yang terhubung (`settle`), tanpa saklar. HP masuk lewat kode QR sekali pakai; setelah itu semua isi disandikan dengan kunci HP itu
+  (XChaCha20-Poly1305), karena alamatnya masih http. `hp/sandi.js` adalah `@noble/ciphers` yang sudah dibungkus.
+  Bentuk pesan di `hp/hp.js` (`seal`, `ask`) harus sama dengan `phone.rs`. CSP melarang gaya dan skrip di dalam HTML.
+  Tahap 1 (chat, foto, chat ke diri sendiri), 2 (file ke orang lain, balas, reaksi, edit, hapus, teruskan), dan 3 (grup,
+  pengumuman, kontak, pengaturan, hapus chat) selesai; berikutnya panggilan. `state.page` = menu bawah, `state.info` = info
+  grup. Pilihan di Pengaturan HP (tema, bunyi, ukuran foto) hanya disimpan di HP itu (`localStorage`). Titik tiga, ketuk, atau tekan tahan pesan di HP membuka menunya (`ACTIONS.menu`).
+  Ikon Layar Utama iPhone punya penyimpanan sendiri: alamatnya membawa kunci sekali pakai (`icon_key`) yang ditukar dengan
+  sambungan HP yang sama. Jika alamatnya hilang, kunci itu ditempel sebagai kode di layar ikon. Safari 27 menggeser halaman
+  saat keyboard muncul dan menyisakan ruang kosong; `fit` dan `focusOn` di `hp.js` mencegahnya. Dari ikon, halaman harus
+  setinggi layar (`html.icon` di `hp.css`), kalau tidak bagian bawahnya kosong (WebKit 301108). Video dari Galeri selalu
+  dikecilkan iPhone sebelum sampai ke halaman web; ukuran asli hanya lewat aplikasi File.
+- `src-tauri/src/own.rs`: chat ke diri sendiri (`peer` = ID PC ini, selalu paling atas). `mine` = ditulis di PC, selain itu
+  dari HP dan `sender` = nama HP. Tidak ada yang dikirim ke PC lain. File dari HP datang sepotong demi sepotong ke
+  folder "Dari HP", juga yang ditujukan ke orang lain (`Upload.to`), yang baru dikirim setelah utuh; file dari PC tidak disalin, statusnya `done` (bisa diambil di HP) lalu `taken`.
 - `src-tauri/src/store.rs`: SQLite di `%APPDATA%/id.okai.lanmessenger`.
 
 ## Perintah (jalankan dari `src-tauri/`)
@@ -105,6 +121,8 @@ beberapa jendela di satu PC. Chat grup juga selesai dan lulus uji yang sama. Bel
   (`redial_contacts`), PC yang tersambung saling memperkenalkan kontaknya (`Wire::Peers`, hanya ID
   dan alamat), dan jaringan tempat kontak berada diperiksa lewat TCP tiap 5 menit, juga saat kontaknya online (`search`, bisa dimatikan).
   Cukup satu PC penghubung antar jaringan; yang pertama perlu diisi IP-nya sekali di Kontak.
+- HP: murni LAN (keputusan pemilik). Tidak memakai Tailscale, server, domain, atau notifikasi lewat Google/Apple.
+  Setelan router juga tidak boleh diubah (keputusan pemilik): beda router harus diatasi dari aplikasi.
 - File: harus disetujui penerima, kecuali foto dan video sampai 25 MB (bisa dimatikan; paling banyak 500 MB
   per jam dari satu orang). Nama dari PC lain selalu lewat `safe_name`.
 

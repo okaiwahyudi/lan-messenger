@@ -81,6 +81,15 @@ impl Node {
         let f = self.store.file(peer, me, uid).ok()??;
         (kind(&f.name).is_some() && (me || f.state == "done")).then(|| f.path.into())
     }
+
+    /// Isi foto di chat untuk HP. Hanya gambar yang tercatat di chat, dan tidak lebih besar dari 25 MB.
+    pub fn picture(&self, peer: &str, uid: &str, me: bool) -> Result<(&'static str, Vec<u8>), String> {
+        let path = self.preview_path(peer, uid, me).ok_or("Foto ini belum bisa dilihat.")?;
+        let small = path.metadata().is_ok_and(|m| m.len() <= AUTO_MAX);
+        let data = small.then(|| std::fs::read(&path).ok()).flatten().ok_or("Foto ini tidak bisa dibuka.")?;
+        let kind = crate::media::image_kind(&data).ok_or("Ini bukan foto.")?.0;
+        Ok((kind, data))
+    }
 }
 
 /// File yang baru dipilih dan belum dikirim.
@@ -168,6 +177,8 @@ fn answer(path: &Path, want: Option<&str>) -> io::Result<Response<Vec<u8>>> {
         .header(header::CONTENT_TYPE, mime)
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
         .header(header::ACCEPT_RANGES, "bytes")
+        // Supaya gambarnya bisa disalin dari tampilan aplikasi ini.
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "http://tauri.localhost")
         .header(header::CACHE_CONTROL, "private, max-age=3600");
     let (from, len) = match want {
         None if size <= MAX_WHOLE => (0, size),

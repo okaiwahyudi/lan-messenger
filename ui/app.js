@@ -47,21 +47,23 @@ const PATHS = {
   micOff: '<path d="M15 10V6a3 3 0 0 0-5.800-1M9 9v2a3 3 0 0 0 4.500 2.600M5 11a7 7 0 0 0 11 5.700M19 11a7 7 0 0 1-.6 2.800M12 18v3M4 4l16 16"/>',
   alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.500v.1"/>',
   back: '<path d="m15 5-7 7 7 7"/>',
+  folder: '<path d="M3 6h6l2 2.500h10V19H3z"/>',
+  hp: '<rect x="7" y="3" width="10" height="18" rx="2.2"/><path d="M11 18h2"/>',
 };
 const icon = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true">${PATHS[n]}</svg>`;
 
 const MENU = [
-  ['chat', 'Chat', 'chat'], ['calls', 'Panggilan', 'phone'], ['files', 'File', 'file'],
-  ['people', 'Kontak', 'people'], ['settings', 'Pengaturan', 'gear'],
+  ['chat', 'Chat', 'chat'], ['people', 'Kontak', 'people'], ['calls', 'Panggilan', 'phone'],
+  ['files', 'File', 'file'], ['settings', 'Pengaturan', 'gear'], ['hp', 'HP', 'hp'],
 ];
-const state = { page: 'chat', chat: null, me: null, people: [], groups: [], messages: [], upto: null };
+const state = { page: 'chat', chat: null, me: null, own: null, people: [], groups: [], messages: [], upto: null };
 
 const person = (id) => state.people.find((p) => p.id === id);
-const chatWith = (id) => person(id) ?? group(id);
+const chatWith = (id) => (isOwn(id) ? state.own : person(id) ?? group(id));
 const code = (id) => id.slice(0, 16).toUpperCase().match(/.{4}/g).join('-');
 const initials = (n) => n.split(/[\s._-]+/).filter(Boolean).map((w) => [...w][0]).slice(0, 2).join('').toUpperCase();
 const avatar = (p) =>
-  `<span class="avatar ${p.members ? 'square ' : ''}tone${parseInt(p.id.slice(0, 4), 16) % 6}">${esc(initials(p.name))}${p.photo ? `<img alt="" data-media="${esc(p.photo)}" data-from="${esc(p.owner ?? p.id)}">` : ''}${'online' in p ? `<i class="${p.online ? 'on' : ''}"></i>` : ''}</span>`;
+  `<span class="avatar ${p.members ? 'square ' : ''}tone${parseInt(p.id.slice(0, 4), 16) % 6}">${esc(initials(p.name.replace(/ \(Anda\)$/, '')))}${p.photo ? `<img alt="" data-media="${esc(p.photo)}" data-from="${esc(p.owner ?? p.id)}">` : ''}${'online' in p ? `<i class="${p.online ? 'on' : ''}"></i>` : ''}</span>`;
 const iconBtn = (act, id, ic, label, off = false) =>
   `<button class="icon-btn" type="button" data-act="${act}" data-id="${esc(id)}" aria-label="${label}" title="${label}" ${off ? 'disabled' : ''}>${icon(ic)}</button>`;
 const callBtn = (p) => iconBtn('call', p.id, 'phone', 'Telepon', !p.online) + iconBtn('videoCall', p.id, 'video', 'Video call', !p.online);
@@ -125,7 +127,7 @@ async function findUpdate() {
 }
 
 function renderMenu() {
-  const unread = [...state.people, ...state.groups].reduce((n, p) => n + (p.muted ? 0 : p.unread), 0);
+  const unread = [...state.people, ...state.groups].reduce((n, p) => n + (p.muted ? 0 : p.unread), state.own.unread);
   $('#menu').innerHTML = MENU.map(([id, label, ic]) =>
     `<button data-act="page" data-id="${id}" ${state.page === id ? 'aria-current="page"' : ''}>
       ${icon(ic)}<span>${label}</span>${id === 'chat' && unread ? `<b class="badge">${unread}</b>` : ''}</button>`).join('')
@@ -138,26 +140,28 @@ function chatListHtml() {
   const typed = ($('#search')?.value || '').trim();
   const q = typed.toLowerCase();
   const chats = [...state.people.filter((p) => p.last || p.id === state.chat), ...state.groups];
-  if (!chats.length) return '<p class="none">Belum ada percakapan. Pilih orang di menu Kontak.</p>';
-  const items = chats.filter((p) => p.name.toLowerCase().includes(q)).sort((a, b) => b.order - a.order);
+  // Chat ke diri sendiri selalu paling atas.
+  const items = [state.own, ...chats.sort((a, b) => b.order - a.order)].filter((p) => p.name.toLowerCase().includes(q));
   const inside = q ? foundHtml(typed) : '';
   if (!items.length && !inside) return '<p class="none">Tidak ada nama atau pesan yang cocok.</p>';
   return items.map((p) => `<button class="chat-item" data-act="open" data-id="${p.id}" ${state.chat === p.id ? 'aria-current="true"' : ''}>
       ${avatar(p)}
-      <span class="chat-text"><strong>${esc(p.name)}${p.muted ? icon('mute') : ''}</strong>${typingHtml(p) || roomHtml(p) || songHtml(p.song) || `<small>${p.members ? esc(groupLast(p)) : p.last ? (p.last.me ? 'Anda: ' : '') + esc(lastText(p.last)) : 'Belum ada pesan'}</small>`}</span>
+      <span class="chat-text"><strong>${esc(p.name)}${p.muted ? icon('mute') : ''}</strong>${typingHtml(p) || roomHtml(p) || songHtml(p.song) || `<small>${isOwn(p.id) ? esc(ownLast(p.last)) : p.members ? esc(groupLast(p)) : p.last ? (p.last.me ? 'Anda: ' : '') + esc(lastText(p.last)) : 'Belum ada pesan'}</small>`}</span>
       <span class="chat-side"><time>${p.last ? when(p.last.ts) : ''}</time>${p.unread ? `<b class="badge ${p.muted ? 'calm' : ''}">${p.unread}</b>` : ''}</span>
-    </button>`).join('') + inside;
+    </button>`).join('') + (chats.length || q ? '' : '<p class="none">Belum ada percakapan lain. Pilih orang di menu Kontak.</p>') + inside;
 }
 
 // Satu elemen untuk tiap isi daftar.
 function messageParts(p) {
   const typed = typing(p).length ? [`<div class="msg" role="status" aria-label="Sedang mengetik">${DOTS}</div>`] : [];
+  if (!state.messages.length && isOwn(p.id)) return ['<p class="none">Belum ada apa-apa di sini. Tulis catatan, atau seret file ke sini.</p>'];
   if (!state.messages.length && !typed.length) return ['<p class="none">Belum ada pesan. Kirim pesan pertama.</p>'];
   const status = { sent: '✓ Terkirim', read: '✓✓ Dibaca', wait: p.online ? 'Mengirim' : 'Menunggu online' };
   let prev = 0;
   return state.messages.flatMap((m, i) => {
     const label = sameDay(m.ts, prev) ? [] : [`<p class="day">${day(m.ts)}</p>`];
     prev = m.ts;
+    if (isOwn(p.id)) return [...label, ownMessageHtml(p, m)];
     if (p.members) return [...label, groupMessageHtml(p, m, label.length ? null : state.messages[i - 1])];
     if (m.file) {
       const f = { peer: p.id, uid: m.uid, me: m.me, name: m.text, ...m.file };
@@ -178,9 +182,9 @@ function updateChat(toBottom) {
   const p = state.chat && chatWith(state.chat);
   // Percakapan baru dipilih, tetapi layarnya belum digambar. render() segera menyusul.
   if (!p || shownChat !== state.chat) return;
-  put($('#room-head'), `<span class="back">${iconBtn('close', '', 'back', 'Kembali')}</span>${p.members ? groupHeadHtml(p) : `${avatar(p)}
+  put($('#room-head'), `<span class="back">${iconBtn('close', '', 'back', 'Kembali')}</span>${isOwn(p.id) ? ownHeadHtml(p) : p.members ? groupHeadHtml(p) : `${avatar(p)}
     <div class="grow"><h2>${esc(p.name)}</h2>${typingHtml(p) || songTalkHtml(p) || `<small>${p.online ? `Online di ${esc(p.pc)}` : `Terakhir online ${when(p.last_seen)}`}</small>`}</div>${callBtn(p)}${p.last ? iconBtn('askDeleteChat', p.id, 'trash', 'Hapus chat') : ''}`}`);
-  $('#notice').hidden = p.members ? p.state === 'in' : p.online;
+  $('#notice').hidden = isOwn(p.id) || (p.members ? p.state === 'in' : p.online);
   $('#notice').textContent = p.members ? 'Anda bukan anggota grup ini lagi.' : `${p.name} sedang offline. Pesan terkirim saat Anda berdua online.`;
   $('#composer').hidden = !!p.members && p.state !== 'in';
   drawReply();
@@ -199,7 +203,7 @@ function chatPage() {
       <div class="reply-bar" id="reply-bar" hidden></div>
       <form class="composer" id="composer">
         ${iconBtn('attach', state.chat, 'clip', 'Kirim file')}
-        ${iconBtn('emoji', '', 'smile', 'Emoji')}${iconBtn('gif', '', 'gif', 'GIF')}${iconBtn('shot', '', 'crop', 'Screenshot')}${iconBtn('urgent', '', 'alert', 'Tandai penting')}${iconBtn('ping', '', 'ping', 'PING!!!')}
+        ${iconBtn('emoji', '', 'smile', 'Emoji')}${isOwn(state.chat) ? '' : `${iconBtn('gif', '', 'gif', 'GIF')}${iconBtn('shot', '', 'crop', 'Screenshot')}${iconBtn('urgent', '', 'alert', 'Tandai penting')}${iconBtn('ping', '', 'ping', 'PING!!!')}`}
         <textarea id="text" rows="1" maxlength="4000" placeholder="Tulis pesan" aria-label="Tulis pesan" title="Enter untuk mengirim, Shift+Enter untuk baris baru"></textarea>
         <button class="icon-btn primary" id="send" aria-label="Kirim" title="Kirim">${icon('send')}</button>
         <button class="icon-btn" id="record" type="button" data-act="record" aria-label="Rekam pesan suara" title="Rekam pesan suara">${icon('mic')}</button>
@@ -325,6 +329,7 @@ const PAGES = {
   files: filesPage,
   people: peoplePage,
   settings: settingsPage,
+  hp: phonePage,
 };
 
 function update(toBottom = false) {
@@ -347,6 +352,7 @@ function render() {
   if ($('#text')) $('#text').value = drafts[state.chat] ?? '';
   update(true);
   if (state.page === 'calls') loadCalls().catch(toast);
+  loadPhones().catch(toast);
   if (state.page === 'settings') {
     loadDevices().catch(toast);
     invoke('startup').then((on) => { if ($('#startup')) $('#startup').value = on ? 'on' : 'off'; }).catch(toast);
@@ -365,6 +371,9 @@ async function refresh() {
       const chat = state.chat;
       const [snap, messages] = await Promise.all([invoke('snapshot'), chat ? invoke('messages', { peer: chat, upto: state.upto }) : []]);
       Object.assign(state, snap);
+      // Grup yang ditinggalkan lewat HP.
+      if (infoOpen && !group(infoOpen)) closeDialog();
+      if (state.chat && !chatWith(state.chat)) { state.chat = null; render(); }
       if (chat !== state.chat) { again = true; continue; }
       state.messages = messages;
       update();
@@ -435,6 +444,7 @@ const ACTIONS = {
   ...FIND_ACTIONS,
   ...VOICE_ACTIONS,
   ...SHOT_ACTIONS,
+  ...PHONE_ACTIONS,
 };
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-act]');
@@ -529,7 +539,8 @@ document.documentElement.dataset.theme = localStorage.theme || 'system';
     if (call) return showCallChat(id).catch(toast);
     if (state.chat !== id || state.page !== 'chat') ACTIONS.open(id).catch(toast);
   });
-  await listen('opened', markRead);
+  await listen('opened', () => { markRead(); loadPhones().catch(toast); });
+  await listen('phones', (e) => onPhones(e.payload));
   await listen('remind', (e) => toast(`Pesan dari ${person(e.payload)?.name ?? 'seseorang'} belum Anda balas`));
   await listen('hotkey', (e) => Promise.resolve(call && ACTIONS[e.payload]()).catch(toast));
   await listen('mini', (e) => onMini(e.payload));

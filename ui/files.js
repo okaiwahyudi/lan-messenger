@@ -12,6 +12,7 @@ function size(n) {
 const percent = (done, total) => (total ? Math.floor((done / total) * 100) : 100);
 
 function fileText(f, online) {
+  if (isOwn(f.peer)) return ownFileText(f);
   const wait = online ? 'Melanjutkan' : 'Terputus, dilanjutkan saat keduanya online';
   return {
     offer: f.me ? (online ? 'Menunggu diterima' : 'Menunggu online') : mediaKind(f.name) && f.size > AUTO_MAX ? 'Lebih dari 25 MB, perlu disetujui' : 'Ingin mengirim file ini',
@@ -30,10 +31,10 @@ function fileHtml(f) {
   let buttons = '';
   if (f.state === 'offer' && !f.me) buttons = btn('fileAccept', 'Terima', false) + btn('fileCancel', 'Tolak');
   else if (['offer', 'active', 'paused'].includes(f.state)) buttons = btn('fileCancel', 'Batalkan');
-  else if (f.state === 'done' && !f.me) buttons = btn('fileOpen', 'Buka', false) + btn('fileFolder', 'Lihat di folder');
+  else if (f.state === 'done' && !f.me) buttons = btn('fileOpen', 'Buka', false) + (isOwn(f.peer) && state.page === 'chat' ? '' : btn('fileFolder', 'Lihat di folder'));
   return `<span class="file-icon">${icon('file')}</span>
     <div class="file-body"><strong>${esc(f.name)}</strong>
-      <small>${size(f.size)} · ${fileText(f, online)}${live ? ` <span data-percent="${f.uid}/${f.me}">${percent(done, f.size)}%</span>` : ''}</small>
+      <small>${[size(f.size), fileText(f, online)].filter(Boolean).join(' · ')}${live ? ` <span data-percent="${f.uid}/${f.me}">${percent(done, f.size)}%</span>` : ''}</small>
       ${live ? `<progress max="${f.size || 1}" value="${done}" data-bar="${f.uid}/${f.me}" aria-label="Kemajuan"></progress>` : ''}
       ${buttons ? `<div class="file-buttons">${buttons}</div>` : ''}</div>`;
 }

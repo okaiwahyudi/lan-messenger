@@ -43,7 +43,7 @@ function openDialog(html) {
 const closeDialog = () => $('#dialog').close();
 
 const pickHtml = (people, on = false) => people.map((p) => `<label class="pick">${avatar(p)}
-    <span class="grow"><strong>${esc(p.name)}</strong><small>${p.members ? `Grup, ${p.members.length} anggota` : esc(p.pc)}</small></span>
+    <span class="grow"><strong>${esc(p.name)}</strong><small>${isOwn(p.id) ? 'Catatan untuk diri sendiri' : p.members ? `Grup, ${p.members.length} anggota` : esc(p.pc)}</small></span>
     <input type="checkbox" value="${esc(p.id)}" ${on ? 'checked' : ''}></label>`).join('');
 const picked = () => [...document.querySelectorAll('#dialog .pick input:checked')].map((i) => i.value);
 

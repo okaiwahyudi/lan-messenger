@@ -40,7 +40,7 @@ fn test_ports() -> u16 {
 fn udp_port() -> u16 {
     47800 + test_ports()
 }
-fn tcp_port() -> u16 {
+pub(crate) fn tcp_port() -> u16 {
     47801 + test_ports()
 }
 pub const MAX_TEXT: usize = 4000;
@@ -177,9 +177,23 @@ pub struct Me {
     pub song: String,
 }
 
+/// Chat ke diri sendiri. Lihat own.rs.
+#[derive(Serialize)]
+pub struct Own {
+    pub id: String,
+    pub name: String,
+    pub photo: String,
+    pub unread: i64,
+    pub order: i64,
+    pub last: Option<Message>,
+    /// Nama HP yang terhubung.
+    pub phones: Vec<String>,
+}
+
 #[derive(Serialize)]
 pub struct Snapshot {
     pub me: Me,
+    pub own: Own,
     pub people: Vec<Contact>,
     pub groups: Vec<Group>,
 }
@@ -192,6 +206,7 @@ pub struct Node {
     pub(crate) transfers: Transfers,
     pub(crate) media: Media,
     pub(crate) budget: crate::preview::Budget,
+    pub(crate) uploads: crate::own::Uploads,
     pub(crate) live: Live,
     pub(crate) downloads: PathBuf,
     /// Tempat gambar yang ditempel ke chat.
@@ -214,8 +229,13 @@ pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
-fn env(key: &str) -> String {
+pub(crate) fn env(key: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| "PC".into())
+}
+
+fn existing(path: String) -> Result<PathBuf, String> {
+    let path = PathBuf::from(path);
+    if path.exists() { Ok(path) } else { Err("File sudah dipindahkan atau dihapus.".into()) }
 }
 
 pub(crate) fn clean(s: &str) -> String {
@@ -224,7 +244,7 @@ pub(crate) fn clean(s: &str) -> String {
 }
 
 /// IP yang dipakai Windows untuk keluar ke jaringan. Tidak mengirim paket apa pun.
-fn local_ip() -> String {
+pub(crate) fn local_ip() -> String {
     StdUdp::bind("0.0.0.0:0")
         .and_then(|s| s.connect("10.255.255.255:1").and_then(|_| s.local_addr()))
         .map_or_else(|_| "-".into(), |a| a.ip().to_string())
@@ -264,6 +284,7 @@ impl Node {
             transfers: Default::default(),
             media: Media::new(dir.join("media")),
             budget: Default::default(),
+            uploads: Default::default(),
             live: Default::default(),
             downloads,
             pastes: dir.join("tempel"),
@@ -341,6 +362,7 @@ impl Node {
                 retried = Instant::now();
                 self.redial_contacts(tcp_port(), moved);
             }
+            self.tidy_uploads();
             let _ = udp.send_to(&data, (Ipv4Addr::BROADCAST, udp_port())).await;
             // Kirim lewat setiap kartu jaringan (LAN dan WiFi), bukan hanya yang utama.
             for i in if_addrs::get_if_addrs().unwrap_or_default() {
@@ -897,8 +919,15 @@ impl Node {
     pub fn received_path(&self, peer: &str, uid: &str) -> Result<PathBuf, String> {
         let f = self.store.file(peer, false, uid).map_err(|e| e.to_string())?;
         let f = f.filter(|f| f.state == "done").ok_or("File belum selesai diterima.")?;
-        let path = PathBuf::from(f.path);
-        if path.exists() { Ok(path) } else { Err("File sudah dipindahkan atau dihapus.".into()) }
+        existing(f.path)
+    }
+
+    /// Lokasi file di chat: yang sudah diterima, atau file asli yang dikirim dari PC ini.
+    pub fn file_path(&self, peer: &str, uid: &str, me: bool) -> Result<PathBuf, String> {
+        if !me {
+            return self.received_path(peer, uid);
+        }
+        existing(self.store.file(peer, true, uid).map_err(|e| e.to_string())?.ok_or("File tidak ditemukan.")?.path)
     }
 
     pub fn log_call(&self, call: &Call) -> Result<(), String> {
@@ -922,7 +951,7 @@ impl Node {
         }
         let ip = local_ip();
         self.shown_ip.lock().unwrap().clone_from(&ip);
-        Ok(Snapshot { me: Me { id: self.id.clone(), name: self.name(), pc: env("COMPUTERNAME"), ip, main_pc: self.main_pc(), folder: self.folder().to_string_lossy().into(), notify: self.notify_mode(), remind: self.remind(), search: self.search_on(), photo: self.photo(), auto_media: self.auto_media(), share_song: self.share_song(), song: self.song() }, people, groups })
+        Ok(Snapshot { own: self.own_chat()?, me: Me { id: self.id.clone(), name: self.name(), pc: env("COMPUTERNAME"), ip, main_pc: self.main_pc(), folder: self.folder().to_string_lossy().into(), notify: self.notify_mode(), remind: self.remind(), search: self.search_on(), photo: self.photo(), auto_media: self.auto_media(), share_song: self.share_song(), song: self.song() }, people, groups })
     }
 
     #[cfg(test)]
@@ -949,7 +978,7 @@ impl Node {
     /// Kutipan dari pesan yang ada di PC ini.
     pub(crate) fn quote(&self, chat: &str, uid: &str) -> Option<Quote> {
         let m = self.store.message(chat, uid).ok()??;
-        let from = if m.me { self.id.clone() } else if m.sender.is_empty() { chat.into() } else { m.sender };
+        let from = if m.me || chat == self.id { self.id.clone() } else if m.sender.is_empty() { chat.into() } else { m.sender };
         let text = if m.file.is_some() { crate::files::label(&m.text) } else { crate::media::short(&m.text).into() };
         Some(Quote { uid: m.uid, from, text: text.chars().take(MAX_QUOTE).collect() })
     }
@@ -974,9 +1003,17 @@ impl Node {
     }
 
     pub fn say(&self, peer: &str, text: &str, re: Option<Quote>, urgent: bool) -> Result<(), String> {
+        self.say_from(peer, text, re, urgent, None)
+    }
+
+    /// `phone`: nama HP yang menulisnya. Hanya dicatat di chat diri sendiri; bagi orang lain sama saja.
+    pub(crate) fn say_from(&self, peer: &str, text: &str, re: Option<Quote>, urgent: bool, phone: Option<&str>) -> Result<(), String> {
         let text = text.trim();
         if text.is_empty() || text.chars().count() > MAX_TEXT {
             return Err(format!("Pesan harus 1 sampai {MAX_TEXT} karakter."));
+        }
+        if peer == self.id {
+            return self.note_text(text, re, phone);
         }
         if is_group(peer) {
             self.may_ping(peer, text)?;
@@ -998,7 +1035,7 @@ impl Node {
         if self.store.mark_seen(peer).map_err(|e| e.to_string())? {
             if is_group(peer) {
                 self.group_receipts(peer);
-            } else {
+            } else if peer != self.id {
                 self.send_receipts(peer);
             }
             (self.notify)(Event::Changed);

@@ -9,6 +9,8 @@ mod live;
 mod media;
 mod node;
 mod notice;
+mod own;
+mod phone;
 mod preview;
 mod rooms;
 mod screen;
@@ -124,7 +126,7 @@ fn delete_chat(app: AppHandle, node: App, chat: &str) -> Result<(), String> {
 #[tauri::command]
 async fn forward(app: AppHandle, node: App<'_>, chat: String, uid: String, to: Vec<String>) -> Result<(), String> {
     to.iter().for_each(|id| notice::replied(&app, id));
-    node.forward(&chat, &uid, &to)
+    node.forward(&chat, &uid, &to, None)
 }
 
 #[tauri::command]
@@ -325,8 +327,8 @@ fn cancel_file(node: App, peer: &str, uid: &str, me: bool) -> Result<(), String>
 }
 
 #[tauri::command]
-async fn open_file(node: App<'_>, peer: String, uid: String, folder: bool) -> Result<(), String> {
-    let path = node.received_path(&peer, &uid)?;
+async fn open_file(node: App<'_>, peer: String, uid: String, me: bool, folder: bool) -> Result<(), String> {
+    let path = node.file_path(&peer, &uid, me)?;
     let done = if folder {
         tauri_plugin_opener::reveal_item_in_dir(path)
     } else {
@@ -361,7 +363,9 @@ fn main() {
         app.manage(call_window::CallWindow::default());
         app.manage(screen::Sharing::default());
         app.manage(preview::Drafts::default());
-        let notify = move |e: Event| match e {
+        let phones = phone::for_app(app.handle());
+        app.manage(phones.clone());
+        let show = move |e: Event| match e {
             Event::Changed => drop(handle.emit("changed", ())),
             Event::Removed { peer } => notice::removed(&handle, &peer),
             Event::Call(c) => drop(handle.emit("call", c)),
@@ -374,15 +378,21 @@ fn main() {
             }
             Event::NewMessage { peer, name, text, urgent, remind, ping } => notice::message(&handle, notice::New { peer, name, text, urgent, ping }, remind),
         };
+        let notify = move |e: Event| {
+            phones.event(&e);
+            show(e);
+        };
         let downloads = app.path().download_dir().unwrap_or_else(|_| dir.clone()).join("LAN Messenger");
         let node = tauri::async_runtime::block_on(Node::start(&dir, Ipv4Addr::UNSPECIFIED, true, downloads, notify))
             .map_err(|e| e as Box<dyn std::error::Error>)?;
         node.starter_gifs();
         node.clean_pastes();
+        node.clean_uploads();
         live::watch_song(node.clone());
         startup::first_run(&node);
         let quiet = startup::quiet(&node);
         app.manage(node);
+        phone::start(app.handle()).map_err(|e| e as Box<dyn std::error::Error>)?;
         notice::start_reminder(app.handle().clone());
 
         let menu = Menu::with_items(
@@ -443,7 +453,7 @@ fn main() {
         edit_message, react, delete_message, delete_chat, forward, search_messages, announce, announces, screen::screenshot,
         rename_group, mute_group, set_group_photo, photo_ready, save_photo, preview::save_paste,
         set_photo, media, gifs, keep_gif, drop_gif, pick_gifs,
-        pick_files, pick_folder, accept_file, cancel_file, open_file, startup::startup, startup::set_startup, update::check_update, update::install_update])
+        pick_files, pick_folder, accept_file, cancel_file, open_file, startup::startup, startup::set_startup, phone::phone_status, phone::phone_folder, phone::phone_drop, update::check_update, update::install_update])
     .run(tauri::generate_context!())
     .expect("LAN Messenger gagal dijalankan");
 }

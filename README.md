@@ -13,6 +13,7 @@ Aplikasi Windows untuk chat, telepon, video call, dan kirim file antar-PC yang b
 ## Kenapa kantor Anda butuh ini
 
 <p><img src="docs/gambar/fitur-file-lebar.png" width="100%" alt="File tanpa kompres: foto dan video sampai dengan kualitas asli"></p>
+<p><img src="docs/gambar/fitur-hp-lebar.png" width="100%" alt="Bisa dari HP juga: chat, kirim foto dan file, atur grup. Pindai kode QR, tanpa pasang aplikasi"></p>
 <p><img src="docs/gambar/fitur-lagu.png" width="49%" alt="Lihat lagu yang sedang diputar teman, lalu komentari"> <img src="docs/gambar/fitur-ping.png" width="49%" alt="PING!!! Layar teman bergetar dan berbunyi"></p>
 <p><img src="docs/gambar/fitur-grup.png" width="49%" alt="Telepon dan video call grup sampai 8 orang"> <img src="docs/gambar/fitur-kecil.png" width="49%" alt="Panggilan mengecil di atas program lain"></p>
 <p><img src="docs/gambar/fitur-otomatis.png" width="49%" alt="Telepon dari PC utama langsung tersambung"> <img src="docs/gambar/fitur-pengumuman.png" width="49%" alt="Pengumuman ke semua orang"></p>
@@ -32,6 +33,7 @@ Aplikasi Windows untuk chat, telepon, video call, dan kirim file antar-PC yang b
 | **PC** | Minimal dua PC atau laptop dengan Windows 10 atau 11 (64-bit) |
 | **Jaringan** | Router atau jaringan kantor yang sama. Kabel LAN dan WiFi boleh campur, asalkan bukan WiFi tamu |
 | **Untuk telepon** | Mikrofon dan speaker atau headset. Kamera hanya untuk video call |
+| **Untuk HP** | iPhone atau Android dengan Safari atau Chrome, di jaringan yang sama dengan PC |
 | **Internet** | Hanya untuk mengunduh aplikasi dan update |
 | **Tidak perlu** | Server, akun, email, atau nomor HP |
 
@@ -45,6 +47,28 @@ Aplikasi Windows untuk chat, telepon, video call, dan kirim file antar-PC yang b
 6. **Buat grup** dengan tombol di atas daftar chat.
 
 **Teman tidak muncul?** Pastikan aplikasinya terbuka di kedua PC, lalu masukkan alamat IP-nya di menu **Kontak**.
+
+## Cara pakai di HP
+
+<p><img src="docs/gambar/cara-hp.png" width="100%" alt="Tiga langkah: buka menu HP di PC, pindai kode QR lalu tekan Hubungkan, langsung chat"></p>
+
+1. **Sambungkan HP** ke WiFi yang sama dengan PC.
+2. **Di PC, buka menu HP.** Kode QR langsung tampil.
+3. **Pindai dengan kamera HP,** lalu buka tautan yang muncul.
+4. **Cocokkan angkanya** dengan yang tampil di PC, lalu tekan **Hubungkan**. Selesai.
+
+**Supaya seperti aplikasi:** di HP buka **Pengaturan**, lalu **Pasang di Layar Utama**, dan ikuti petunjuknya.
+
+**Yang bisa dari HP:** chat, foto, video, dan file, balas, reaksi, edit, hapus, teruskan, grup, dan pengumuman. File dari HP ke PC sendiri dikirim lewat chat dengan nama Anda.
+
+**Yang perlu diketahui**
+
+- PC harus tetap menyala dengan LAN Messenger terbuka.
+- Kode QR hanya untuk satu HP. Jangan dibagikan, karena yang memindainya bisa membaca dan mengirim chat atas nama Anda.
+- Untuk memutuskan HP, buka menu **HP** di PC, lalu tekan **Putuskan**.
+- Belum bisa telepon dari HP, dan tidak ada notifikasi saat HP terkunci.
+- iPhone mengecilkan video dari Galeri. Untuk ukuran asli, simpan dulu ke aplikasi **File**, lalu kirim dari sana.
+- Sudah dicoba di iPhone. Di HP Android belum pernah dicoba.
 
 ## Pertanyaan yang sering ditanyakan
 
@@ -119,9 +143,7 @@ Pastikan aplikasinya terbuka di kedua PC, jaringannya sama, dan diizinkan di Win
 
 <details><summary><b>Ada versi HP?</b></summary>
 
-Ada, mulai versi 0.8.0, tanpa memasang aplikasi. Di PC, buka menu **HP**, lalu pindai kode QR dengan kamera HP. Dari Safari atau Chrome Anda bisa chat, mengirim foto dan file, serta mengatur grup.
-
-HP harus berada di jaringan yang sama, dan PC Anda harus tetap menyala dengan LAN Messenger terbuka. Telepon dari HP belum bisa, dan tidak ada notifikasi saat HP terkunci.
+Ada, mulai versi 0.8.0, lewat Safari atau Chrome tanpa memasang aplikasi. Lihat [cara pakai di HP](#cara-pakai-di-hp).
 
 </details>
 

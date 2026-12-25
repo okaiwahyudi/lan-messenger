@@ -12,13 +12,13 @@ async function takeShot(id = '') {
   const screens = await invoke('screens');
   shot?.image.close();
   shot = { peer, image, screens, ops: [], tool: 'crop', ink: INKS[0], draft: null };
-  showViewer(`<header class="shot-head"><div class="grow"><strong>Screenshot</strong><small>Seret untuk memotong atau menandai</small></div>
-      ${screens.length > 1 ? screens.map((s) => `<button class="btn quiet" data-act="shotScreen" data-id="${esc(s.id)}">${esc(s.name)}</button>`).join('') : ''}${closeBtn()}</header>
+  showViewer(`<header class="shot-head"><div class="grow"><strong>Screenshot</strong><small>${tr('Seret untuk memotong atau menandai')}</small></div>
+      ${screens.length > 1 ? screens.map((s) => `<button class="btn quiet" data-act="shotScreen" data-id="${esc(s.id)}">${esc(trPc(s.name))}</button>`).join('') : ''}${closeBtn()}</header>
     <main><canvas id="shot"></canvas></main>
-    <div class="shot-tools">${TOOLS.map(([id2, label, ic]) => `<button type="button" data-act="shotTool" data-id="${id2}">${icon(ic)}${label}</button>`).join('')}
-      <span class="inks">${INKS.map((c, i) => `<button type="button" class="ink${i}" data-act="shotInk" data-id="${c}" aria-label="Warna ${['merah', 'kuning', 'biru'][i]}"></button>`).join('')}</span>
-      <button type="button" data-act="shotUndo">${icon('undo')}Urungkan</button>
-      <button class="btn" type="button" data-act="shotDone">Lanjut</button></div>`);
+    <div class="shot-tools">${TOOLS.map(([id2, label, ic]) => `<button type="button" data-act="shotTool" data-id="${id2}">${icon(ic)}${tr(label)}</button>`).join('')}
+      <span class="inks">${INKS.map((c, i) => `<button type="button" class="ink${i}" data-act="shotInk" data-id="${c}" aria-label="${tr('Warna {}', [tr('merah'), tr('kuning'), tr('biru')][i])}"></button>`).join('')}</span>
+      <button type="button" data-act="shotUndo">${icon('undo')}${tr('Urungkan')}</button>
+      <button class="btn" type="button" data-act="shotDone">${tr('Lanjut')}</button></div>`);
   drawShot();
 }
 

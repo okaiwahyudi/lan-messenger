@@ -1,7 +1,7 @@
 //! Notifikasi pesan di pojok layar. Pesan biasa: kotak kecil yang menutup sendiri. Pesan penting dan PING: kotak
 //! mencolok yang tetap ada sampai dibuka atau ditutup, dan pengingat yang membuka aplikasi jika belum dibalas.
 
-use crate::{call_window::in_call, in_use, live::PING, node::Node};
+use crate::{bahasa::t, call_window::in_call, in_use, live::PING, node::Node};
 use serde::Serialize;
 use std::{
     collections::HashMap,
@@ -109,7 +109,7 @@ pub fn message(app: &AppHandle, mut new: New, remind: bool) {
         return;
     }
     if mode != "full" {
-        new.text = if ping { PING.into() } else if new.urgent { "Pesan penting".into() } else { "Pesan baru".into() };
+        new.text = if ping { PING.into() } else if new.urgent { t("Pesan penting").into() } else { t("Pesan baru").into() };
     }
     let photo = node.and_then(|n| n.face(&peer));
     merge(&mut s.list.lock().unwrap(), new, photo);
@@ -135,7 +135,7 @@ pub fn seen(app: &AppHandle, peer: &str) {
 /// Pesannya dihapus pengirim: isinya tidak boleh tetap terbaca di kotak notifikasi.
 pub fn removed(app: &AppHandle, peer: &str) {
     for n in state(app).list.lock().unwrap().iter_mut().filter(|n| n.peer == peer) {
-        (n.text, n.ping) = (crate::changes::GONE.into(), false);
+        (n.text, n.ping) = (t(crate::changes::GONE).into(), false);
     }
     let _ = app.emit_to("notice", "notice", false);
 }
@@ -181,7 +181,7 @@ fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     // Semua jendela WebView2 satu aplikasi wajib memakai argumen yang sama.
     let args = app.config().app.windows[0].additional_browser_args.clone().unwrap_or_default();
     WebviewWindowBuilder::new(app, "notice", WebviewUrl::App("notice.html".into()))
-        .title("Pesan baru")
+        .title(t("Pesan baru"))
         .additional_browser_args(&args)
         .decorations(false)
         .resizable(false)

@@ -6,6 +6,7 @@
 //! Pesan grup memakai tabel yang sama dengan `peer` = ID grup dan `sender` = pengirimnya. Status per
 //! anggota ada di group_out. Status 'note' berarti catatan grup, misalnya "Anda menambahkan Budi".
 
+use crate::site::Card;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::Path, sync::Mutex};
@@ -42,6 +43,8 @@ pub struct Message {
     pub edited: bool,
     /// Ditandai penting oleh pengirimnya: notifikasinya besar dan tidak menutup sendiri.
     pub urgent: bool,
+    /// Judul dan gambar dari link di pesan ini.
+    pub card: Option<Card>,
     /// Siapa dan emojinya.
     pub reacts: Vec<(String, String)>,
 }
@@ -119,7 +122,7 @@ pub struct FileInfo {
 
 impl Message {
     pub fn new(uid: String, me: bool, text: String, ts: i64, status: &str) -> Self {
-        Message { uid, me, text, ts, status: status.into(), file: None, sender: String::new(), tally: None, re: None, gone: false, edited: false, urgent: false, reacts: vec![] }
+        Message { uid, me, text, ts, status: status.into(), file: None, sender: String::new(), tally: None, re: None, gone: false, edited: false, urgent: false, card: None, reacts: vec![] }
     }
     /// Kutipan sebagai teks di database. Kosong jika bukan balasan.
     fn re_text(&self) -> String {
@@ -194,7 +197,7 @@ pub struct Call {
     pub video: bool,
 }
 
-const MSG_COLS: &str = "m.uid, m.mine, m.text, m.ts, m.status, f.size, f.state, m.sender, m.re, m.gone, m.edited, m.urgent";
+const MSG_COLS: &str = "m.uid, m.mine, m.text, m.ts, m.status, f.size, f.state, m.sender, m.re, m.gone, m.edited, m.urgent, m.card";
 const MSG_FROM: &str = "messages m LEFT JOIN files f ON f.peer=m.peer AND f.mine=m.mine AND f.uid=m.uid";
 
 fn message(r: &rusqlite::Row) -> Db<Message> {
@@ -203,7 +206,7 @@ fn message(r: &rusqlite::Row) -> Db<Message> {
         Some(n) => Some(FileInfo { size: n as u64, state: r.get(6)? }),
         None => None,
     };
-    Ok(Message { uid: r.get(0)?, me: r.get(1)?, text: r.get(2)?, ts: r.get(3)?, status: r.get(4)?, file, sender: r.get(7)?, tally: None, re: serde_json::from_str(&r.get::<_, String>(8)?).ok(), gone: r.get(9)?, edited: r.get(10)?, urgent: r.get(11)?, reacts: vec![] })
+    Ok(Message { uid: r.get(0)?, me: r.get(1)?, text: r.get(2)?, ts: r.get(3)?, status: r.get(4)?, file, sender: r.get(7)?, tally: None, re: serde_json::from_str(&r.get::<_, String>(8)?).ok(), gone: r.get(9)?, edited: r.get(10)?, urgent: r.get(11)?, card: serde_json::from_str(&r.get::<_, String>(12)?).ok(), reacts: vec![] })
 }
 
 impl Store {
@@ -267,6 +270,10 @@ impl Store {
         // Database dari versi sebelum pesan bisa ditandai penting.
         if c.prepare("SELECT urgent FROM messages").is_err() {
             c.execute_batch("ALTER TABLE messages ADD COLUMN urgent INTEGER NOT NULL DEFAULT 0")?;
+        }
+        // Database dari versi sebelum link punya kartu.
+        if c.prepare("SELECT card FROM messages").is_err() {
+            c.execute_batch("ALTER TABLE messages ADD COLUMN card TEXT NOT NULL DEFAULT ''")?;
         }
         purge(&c)?;
         // Database dari versi sebelum ada foto profil.
@@ -405,12 +412,27 @@ impl Store {
             .map(drop)
     }
 
+    pub fn set_card(&self, peer: &str, uid: &str, mine: bool, sender: &str, card: Option<&Card>) -> Db<()> {
+        let card = card.and_then(|c| serde_json::to_string(c).ok()).unwrap_or_default();
+        self.db()
+            .execute("UPDATE messages SET card=? WHERE peer=? AND uid=? AND mine=? AND sender=? AND gone=0", params![card, peer, uid, mine, sender])
+            .map(drop)
+    }
+
+    /// Kartu di pesan terbaru dari orang ini, di chat biasa maupun grup.
+    pub fn recent_cards(&self, id: &str, n: i64) -> Db<Vec<Card>> {
+        let db = self.db();
+        let mut q = db.prepare("SELECT card FROM messages WHERE mine=0 AND gone=0 AND card<>'' AND (sender=?1 OR (peer=?1 AND sender='')) ORDER BY n DESC LIMIT ?2")?;
+        let rows = q.query_map(params![id, n], |r| r.get::<_, String>(0))?.collect::<Db<Vec<_>>>()?;
+        Ok(rows.iter().filter_map(|c| serde_json::from_str(c).ok()).collect())
+    }
+
     /// Dihapus untuk semua orang: isinya hilang, dan tersisa tanda bahwa pernah ada pesan.
     pub fn retract(&self, peer: &str, uid: &str, mine: bool, sender: &str) -> Db<()> {
         let mut db = self.db();
         let t = db.transaction()?;
         let n = t.execute(
-            "UPDATE messages SET text='', re='', edited=0, gone=1, status=CASE WHEN mine=0 THEN 'done' ELSE status END
+            "UPDATE messages SET text='', re='', card='', edited=0, gone=1, status=CASE WHEN mine=0 THEN 'done' ELSE status END
              WHERE peer=? AND uid=? AND mine=? AND sender=? AND gone=0",
             params![peer, uid, mine, sender],
         )?;
@@ -871,7 +893,7 @@ fn insert_file(db: &Connection, f: &FileRec, ts: i64) -> Db<()> {
 /// Isi pesan yang disembunyikan dihapus, kecuali yang masih harus sampai ke penerimanya.
 fn purge(db: &Connection) -> Db<()> {
     db.execute_batch(
-        "UPDATE messages SET text='', re='' WHERE gone=2 AND text<>'' AND NOT (mine=1 AND (status='wait'
+        "UPDATE messages SET text='', re='', card='' WHERE gone=2 AND text<>'' AND NOT (mine=1 AND (status='wait'
            OR EXISTS(SELECT 1 FROM group_out o WHERE o.gid=messages.peer AND o.uid=messages.uid AND o.state='wait')));
          DELETE FROM reactions WHERE EXISTS(SELECT 1 FROM messages m WHERE m.gone=2 AND m.peer=reactions.peer AND m.uid=reactions.uid);
          DELETE FROM files WHERE state NOT IN('offer','active','paused','shared') AND EXISTS(

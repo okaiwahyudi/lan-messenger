@@ -5,6 +5,7 @@
 //! (bisa diambil di HP) lalu `taken`.
 
 use crate::{
+    bahasa::t,
     files::{free_path, from_outside, readable, safe_name},
     node::{now, Event, Node, Own},
     store::{FileRec, Message, Quote},
@@ -72,11 +73,11 @@ impl Node {
         let (last, order, unread) = self.store.chat_summary(&self.id).map_err(text)?;
         let phones = self.store.get("phones").ok().flatten().and_then(|t| serde_json::from_str::<Vec<serde_json::Value>>(&t).ok());
         let phones = phones.unwrap_or_default().iter().filter_map(|p| p["name"].as_str().map(String::from)).collect();
-        Ok(Own { id: self.id.clone(), name: format!("{} (Anda)", self.name()), photo: self.photo(), unread, order, last, phones })
+        Ok(Own { id: self.id.clone(), name: format!("{} {}", self.name(), t("(Anda)")), photo: self.photo(), unread, order, last, phones })
     }
 
     /// `phone`: nama HP yang menulisnya, atau None jika ditulis di PC ini.
-    pub(crate) fn note_text(&self, body: &str, re: Option<Quote>, phone: Option<&str>) -> Result<(), String> {
+    pub(crate) fn note_text(&self, body: &str, re: Option<Quote>, phone: Option<&str>) -> Result<String, String> {
         let mut m = Message::new(Uuid::new_v4().to_string(), phone.is_none(), body.into(), now(), if phone.is_some() { "new" } else { "read" });
         m.re = re;
         m.sender = phone.unwrap_or_default().into();
@@ -85,7 +86,7 @@ impl Node {
             Some(p) => self.from_phone(p, crate::media::short(body).into()),
             None => (self.notify)(Event::Changed),
         }
-        Ok(())
+        Ok(m.uid)
     }
 
     fn from_phone(&self, phone: &str, text: String) {

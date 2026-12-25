@@ -129,7 +129,7 @@ impl Node {
         Ok(())
     }
 
-    pub(crate) fn send_group(&self, group: &str, body: &str, re: Option<Quote>, file: Option<(&Path, u64)>, urgent: bool) -> Result<(), String> {
+    pub(crate) fn send_group(&self, group: &str, body: &str, re: Option<Quote>, file: Option<(&Path, u64)>, urgent: bool) -> Result<String, String> {
         let one = self.groups.lock().unwrap();
         let g = self.store.group(group).map_err(text)?.filter(|g| g.state == "in").ok_or("Anda bukan anggota grup ini lagi.")?;
         let mut m = Message::new(Uuid::new_v4().to_string(), true, body.into(), now(), "sent");
@@ -145,7 +145,7 @@ impl Node {
         }
         drop(one);
         (self.notify)(Event::Changed);
-        Ok(())
+        Ok(m.uid)
     }
 
     pub fn muted(&self, group: &str) -> bool {
@@ -360,7 +360,7 @@ impl Node {
                 return Ok(());
             }
             let ping = self.on_ping(from, &g.id, &m.text);
-            let what = if file.is_some() { sending(&m.text) } else { preview(&m.text).into() };
+            let what = if file.is_some() { sending(&m.text) } else { preview(&m.text) };
             let text = format!("{}: {what}", self.member_name(&g, from));
             (self.notify)(Event::NewMessage { peer: g.id, name: g.name, text, urgent, remind: false, ping });
         }

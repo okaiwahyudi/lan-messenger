@@ -3,6 +3,7 @@
 //! (ukuran), lalu potongan lewat jalur lambat yang sama dengan file.
 
 use crate::{
+    bahasa::t,
     files::{free_path, safe_name},
     link::{Out, Res, Wire},
     node::{Event, Link, Node},
@@ -61,7 +62,7 @@ impl Media {
         is_hash(hash).then(|| self.dir.join(hash))
     }
 
-    fn save(&self, data: &[u8]) -> std::io::Result<String> {
+    pub(crate) fn save(&self, data: &[u8]) -> std::io::Result<String> {
         let hash = blake3::hash(data).to_hex().to_string();
         let path = self.dir.join(&hash);
         if !path.exists() {
@@ -119,8 +120,8 @@ pub fn photo_of(text: &str) -> Option<&str> {
 }
 
 /// Teks untuk notifikasi.
-pub fn preview(text: &str) -> &str {
-    if gif_of(text).is_some() { "Mengirim GIF" } else if photo_of(text).is_some() { "Mengirim foto" } else { text }
+pub fn preview(text: &str) -> String {
+    if gif_of(text).is_some() { t("Mengirim GIF").into() } else if photo_of(text).is_some() { t("Mengirim foto").into() } else { crate::changes::headline(text) }
 }
 
 /// Teks untuk kutipan.
@@ -227,6 +228,13 @@ impl Node {
             for text in self.store.recent_texts(id, 20).unwrap_or_default() {
                 self.want_photo(id, &text);
             }
+        }
+    }
+
+    /// Gambar kartu link yang belum sampai, sama seperti foto di atas.
+    pub(crate) fn missing_cards(&self, id: &str) {
+        for card in self.store.recent_cards(id, 20).unwrap_or_default() {
+            self.want(id, &card.image, crate::site::MAX_IMAGE);
         }
     }
 

@@ -494,3 +494,27 @@ button.song b { flex: none; margin-left: 4px; font-weight: 600; text-decoration:
 .mini[data-look="pip"] .tile .avatar { display: grid; width: 48px; height: 48px; font-size: 17px; }
 .mini .tile-name { bottom: auto; top: 34px; left: 4px; padding: 1px 6px; font-size: 11px; }
 @media (max-width: 760px) { .tiles { inset: 84px 8px 128px; gap: 6px; } }
+
+/* Link dan kartunya */
+.url { color: var(--blue); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.msg:has(> .site) { width: 336px; padding: 4px; }
+.msg:has(> .site) > :is(p, .meta, .from, .urgent, .reacts) { margin-inline: 8px; }
+.msg:has(> .site) > p { margin-top: 6px; }
+.msg:has(> .site) > .meta { padding-bottom: 3px; }
+.msg:has(> .site) > .quote { width: calc(100% - 8px); margin-inline: 4px; }
+.site { display: block; width: 100%; padding: 0; overflow: hidden; border-radius: 8px; background: light-dark(rgb(255 255 255 / .75), rgb(0 0 0 / .22)); text-align: left; }
+.site:hover { filter: brightness(.97); }
+.site-pic { display: block; aspect-ratio: 1.91; background: light-dark(rgb(0 0 0 / .06), rgb(255 255 255 / .06)); }
+.site-pic img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.site-pic img:not([src]) { visibility: hidden; }
+.site-text { display: block; padding: 8px 10px 9px; }
+.site strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.35; }
+.site-text > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; color: var(--soft); font-size: 13px; line-height: 1.4; }
+.site small { display: flex; align-items: center; gap: 5px; margin-top: 4px; }
+.site small svg { width: 14px; height: 14px; flex: none; }
+.ahead { display: flex; align-items: center; gap: 10px; margin: 10px 16px 0; }
+.ahead[hidden] { display: none; }
+.ahead img, .no-pic { width: 52px; height: 52px; flex: none; border-radius: 8px; object-fit: cover; }
+.no-pic { display: grid; place-items: center; background: var(--hover); color: var(--soft); }
+.ahead :is(strong, small) { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ahead:not([hidden]) + .composer { border-top: 0; }

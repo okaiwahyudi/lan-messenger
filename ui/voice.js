@@ -12,7 +12,7 @@ const recSecs = () => (rec.ms + (rec.since ? Date.now() - rec.since : 0)) / 1000
 
 async function startVoice() {
   if (rec) return;
-  if (call) return toast('Tidak bisa merekam selama panggilan');
+  if (call) return toast(tr('Tidak bisa merekam selama panggilan'));
   const peer = state.chat;
   rec = { peer, parts: [], ms: 0, since: 0 };
   try {
@@ -26,20 +26,20 @@ async function startVoice() {
     tickVoice();
   } catch {
     rec = null;
-    throw new Error('Mikrofon tidak bisa dipakai. Periksa pilihannya di Pengaturan.');
+    throw new Error(tr('Mikrofon tidak bisa dipakai. Periksa pilihannya di Pengaturan.'));
   }
 }
 function tickVoice() {
   // Pindah percakapan atau ada panggilan: rekamannya dibuang.
   if (call || state.page !== 'chat' || state.chat !== rec.peer) {
     stopVoice();
-    return toast('Rekaman dibatalkan');
+    return toast(tr('Rekaman dibatalkan'));
   }
   if (recSecs() >= VOICE_MAX && rec.since) {
     rec.ms = VOICE_MAX * 1000;
     rec.since = 0;
     rec.recorder.pause();
-    toast('Paling lama 10 menit. Kirim atau batalkan rekamannya.');
+    toast(tr('Paling lama 10 menit. Kirim atau batalkan rekamannya.'));
   }
   $('.room').classList.add('recording');
   $('#rec-time').textContent = seconds(recSecs());
@@ -60,7 +60,7 @@ async function sendVoice() {
   clearInterval(rec.tick);
   await ended;
   stopVoice();
-  if (secs < 1) return toast('Rekamannya terlalu pendek');
+  if (secs < 1) return toast(tr('Rekamannya terlalu pendek'));
   const data = new Uint8Array(await new Blob(parts).arrayBuffer());
   const name = `Pesan suara ${stamp()} (${seconds(secs)}).webm`;
   const path = await invoke('save_paste', data, { headers: { name: encodeURIComponent(name) } });
@@ -74,8 +74,8 @@ const player = new Audio();
 let playing = ''; // kunci file yang sedang diputar
 const voiceHtml = (f) => {
   const key = esc(fileKey(f.peer, f.uid, f.me));
-  return `<div class="voice" data-voice="${key}" data-secs="${voiceSecs(f.name)}"><button class="icon-btn primary" type="button" data-act="playVoice" data-id="${key}" aria-label="Putar pesan suara">${icon('play')}</button>
-    <progress max="1" value="0" aria-label="Kemajuan"></progress><small>${seconds(voiceSecs(f.name))}</small></div>`;
+  return `<div class="voice" data-voice="${key}" data-secs="${voiceSecs(f.name)}"><button class="icon-btn primary" type="button" data-act="playVoice" data-id="${key}" aria-label="${tr('Putar pesan suara')}">${icon('play')}</button>
+    <progress max="1" value="0" aria-label="${tr('Kemajuan')}"></progress><small>${seconds(voiceSecs(f.name))}</small></div>`;
 };
 function paintVoice() {
   document.querySelectorAll('[data-voice]').forEach((el) => {
@@ -85,7 +85,7 @@ function paintVoice() {
     if (el.classList.contains('on') !== on) {
       el.classList.toggle('on', on);
       el.firstElementChild.innerHTML = icon(on ? 'pause' : 'play');
-      el.firstElementChild.setAttribute('aria-label', on ? 'Jeda' : 'Putar pesan suara');
+      el.firstElementChild.setAttribute('aria-label', on ? tr('Jeda') : tr('Putar pesan suara'));
     }
     el.children[1].value = mine ? Math.min(1, player.currentTime / secs) : 0;
     // Hanya jika berubah: pengamat di media.js memanggil fungsi ini lagi setiap ada isi yang diganti.
@@ -111,7 +111,7 @@ const VOICE_ACTIONS = {
       if (e.name === 'AbortError') return; // pesan lain keburu diputar
       playing = '';
       paintVoice();
-      throw new Error('Pesan suara ini tidak bisa diputar lagi.');
+      throw new Error(tr('Pesan suara ini tidak bisa diputar lagi.'));
     }
   },
 };

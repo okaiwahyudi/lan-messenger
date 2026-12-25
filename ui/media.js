@@ -6,7 +6,7 @@ const gifOf = (text) => (text.startsWith(GIF_TEXT) && /^[0-9a-f]{64}\]$/.test(te
 // Harus sama dengan PHOTO_TEXT di media.rs.
 const PHOTO_TEXT = '[Foto] Perbarui LAN Messenger untuk melihatnya. [foto:';
 const photoOf = (text) => (text.startsWith(PHOTO_TEXT) && /^[0-9a-f]{64}\]$/.test(text.slice(PHOTO_TEXT.length)) ? text.slice(PHOTO_TEXT.length, -1) : null);
-const preview = (text) => (gifOf(text) ? 'GIF' : photoOf(text) ? 'Foto' : text);
+const preview = (text) => (gifOf(text) ? 'GIF' : photoOf(text) ? tr('Foto') : trHead(text));
 
 /* ---------- Mengisi gambar ---------- */
 // Gambar ditulis sebagai <img data-media="hash" data-from="ID PC">, lalu isinya diambil dari Rust.
@@ -34,7 +34,7 @@ async function fillPhoto(img, ask) {
     return;
   }
   const note = img.nextElementSibling;
-  const text = !go ? 'Tampilkan foto' : person(from)?.online ? 'Memuat foto' : 'Menunggu pengirimnya online';
+  const text = !go ? tr('Tampilkan foto') : person(from)?.online ? tr('Memuat foto') : tr('Menunggu pengirimnya online');
   // Hanya ditulis jika berubah: setiap perubahan memanggil fillImages lagi.
   if (note && note.textContent !== text) note.textContent = text;
 }
@@ -51,24 +51,24 @@ function textHtml(m, from) {
   const gif = gifOf(m.text);
   if (gif) return `<img class="gif" alt="GIF" data-media="${gif}" data-from="${esc(from)}">`;
   const photo = photoOf(m.text);
-  if (photo) return `<button class="shot" data-act="viewPhoto" data-id="${photo}" aria-label="Lihat foto"><img alt="Foto" data-photo="${photo}" data-from="${esc(from)}" decoding="async"><span class="wait"></span></button>`;
+  if (photo) return `<button class="shot" data-act="viewPhoto" data-id="${photo}" aria-label="${tr('Lihat foto')}"><img alt="${tr('Foto')}" data-photo="${photo}" data-from="${esc(from)}" decoding="async"><span class="wait"></span></button>`;
   if (m.text === PING) return `<p class="ping">${PING}</p>`;
-  return `<p ${BIG.test(m.text) ? 'class="big"' : ''}>${esc(m.text)}</p>`;
+  return `${siteHtml(m, from)}<p ${BIG.test(m.text) ? 'class="big"' : ''}>${linked(trHead(m.text))}</p>`;
 }
-const keepHtml = (m) => (!m.me && gifOf(m.text) ? ` · <button class="link" data-act="keepGif" data-id="${gifOf(m.text)}">Simpan GIF</button>` : '');
+const keepHtml = (m) => (!m.me && gifOf(m.text) ? ` · <button class="link" data-act="keepGif" data-id="${gifOf(m.text)}">${tr('Simpan GIF')}</button>` : '');
 
 /* ---------- Panel emoji dan GIF ---------- */
 const recent = () => (localStorage.emoji ? localStorage.emoji.split(' ') : []);
-const emojiGroups = (q) => (q ? [['Hasil pencarian', findEmoji(q)]] : [['Terakhir dipakai', recent()], ...EMOJI.map(([title, list]) => [title, list.map(([c]) => c)])]);
+const emojiGroups = (q) => (q ? [[tr('Hasil pencarian'), findEmoji(q)]] : [[tr('Terakhir dipakai'), recent()], ...EMOJI.map(([title, list]) => [tr(title), list.map(([c]) => c)])]);
 const emojiListHtml = (q) => emojiGroups(q).filter(([, list]) => list.length).map(([title, list]) =>
   `<h3>${title}</h3><div class="emojis">${list.map((c) => `<button type="button" data-act="putEmoji" data-id="${esc(c)}">${esc(c)}</button>`).join('')}</div>`).join('')
-  || '<p class="none">Tidak ada emoji yang cocok. Coba kata lain, misalnya "senang" atau "makan".</p>';
-const emojiHtml = () => `<div class="emoji-search"><input type="search" id="emoji-search" placeholder="Cari emoji, misalnya ketawa" aria-label="Cari emoji" autocomplete="off"></div><div id="emoji-list">${emojiListHtml('')}</div>`;
+  || `<p class="none">${tr('Tidak ada emoji yang cocok. Coba kata lain, misalnya "senang" atau "makan".')}</p>`;
+const emojiHtml = () => `<div class="emoji-search"><input type="search" id="emoji-search" placeholder="${tr('Cari emoji, misalnya ketawa')}" aria-label="${tr('Cari emoji')}" autocomplete="off"></div><div id="emoji-list">${emojiListHtml('')}</div>`;
 
-const gifsHtml = (list) => `<div class="picker-head"><h3>GIF saya</h3><button type="button" class="btn quiet" data-act="pickGifs">Tambah GIF dari PC</button></div>
-  ${list.length ? `<div class="gifs">${list.map((h) => `<span><button type="button" data-act="sendGif" data-id="${h}" aria-label="Kirim GIF"><img alt="" data-media="${h}" data-from=""></button>
-    <button type="button" class="drop" data-act="dropGif" data-id="${h}" aria-label="Hapus dari GIF saya" title="Hapus dari GIF saya">×</button></span>`).join('')}</div>`
-    : '<p class="none">Belum ada GIF. Tambahkan dari PC, atau simpan GIF yang dikirim orang lain.</p>'}`;
+const gifsHtml = (list) => `<div class="picker-head"><h3>${tr('GIF saya')}</h3><button type="button" class="btn quiet" data-act="pickGifs">${tr('Tambah GIF dari PC')}</button></div>
+  ${list.length ? `<div class="gifs">${list.map((h) => `<span><button type="button" data-act="sendGif" data-id="${h}" aria-label="${tr('Kirim GIF')}"><img alt="" data-media="${h}" data-from=""></button>
+    <button type="button" class="drop" data-act="dropGif" data-id="${h}" aria-label="${tr('Hapus dari GIF saya')}" title="${tr('Hapus dari GIF saya')}">×</button></span>`).join('')}</div>`
+    : `<p class="none">${tr('Belum ada GIF. Tambahkan dari PC, atau simpan GIF yang dikirim orang lain.')}</p>`}`;
 
 let picker = '';
 async function showPicker(kind) {
@@ -104,7 +104,7 @@ const MEDIA_ACTIONS = {
     $('#messages').scrollTop = $('#messages').scrollHeight;
   },
   pickGifs: async () => { try { await invoke('pick_gifs'); } finally { await showPicker('gif'); } },
-  keepGif: async (hash) => { await invoke('keep_gif', { hash }); toast('Disimpan ke GIF saya'); },
+  keepGif: async (hash) => { await invoke('keep_gif', { hash }); toast(tr('Disimpan ke GIF saya')); },
   dropGif: async (hash) => { await invoke('drop_gif', { hash }); await showPicker('gif'); },
   pickPhoto: () => $('#photo-file').click(),
   dropPhoto: () => savePhoto([]),
@@ -128,21 +128,21 @@ document.addEventListener('keydown', (e) => {
 });
 
 /* ---------- Foto profil ---------- */
-const photoHtml = () => `<div class="set"><span>Foto profil<small class="hint">Terlihat oleh semua orang yang tersambung dengan Anda</small></span>
+const photoHtml = () => `<div class="set"><span>${tr('Foto profil')}<small class="hint">${tr('Terlihat oleh semua orang yang tersambung dengan Anda')}</small></span>
   <div class="photo">${avatar({ id: state.me.id, name: state.me.name, photo: state.me.photo })}
     <input type="file" id="photo-file" accept="image/*" hidden>
-    <button class="btn quiet" data-act="pickPhoto">${state.me.photo ? 'Ganti foto' : 'Pilih foto'}</button>
-    ${state.me.photo ? '<button class="btn quiet" data-act="dropPhoto">Hapus</button>' : ''}</div></div>`;
+    <button class="btn quiet" data-act="pickPhoto">${state.me.photo ? tr('Ganti foto') : tr('Pilih foto')}</button>
+    ${state.me.photo ? `<button class="btn quiet" data-act="dropPhoto">${tr('Hapus')}</button>` : ''}</div></div>`;
 
 async function savePhoto(data) {
   await invoke('set_photo', { data });
   Object.assign(state, await invoke('snapshot'));
   if (state.page === 'settings') $('#photo-row').innerHTML = photoHtml();
-  toast(data.length ? 'Foto profil disimpan' : 'Foto profil dihapus');
+  toast(data.length ? tr('Foto profil disimpan') : tr('Foto profil dihapus'));
 }
 // Diambil bagian tengahnya dan dikecilkan, jadi foto sebesar apa pun ringan dikirim.
 async function cropPhoto(file) {
-  const image = await createImageBitmap(file).catch(() => { throw new Error('File ini bukan gambar yang bisa dibuka.'); });
+  const image = await createImageBitmap(file).catch(() => { throw new Error(tr('File ini bukan gambar yang bisa dibuka.')); });
   const side = Math.min(image.width, image.height);
   const canvas = Object.assign(document.createElement('canvas'), { width: 320, height: 320 });
   const g = canvas.getContext('2d');

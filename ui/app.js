@@ -36,6 +36,8 @@ const PATHS = {
   trash: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10.500 11v5M13.500 11v5"/>',
   forward: '<path d="m14 5 6 6-6 6M20 11h-9a7 7 0 0 0-7 7v1"/>',
   pencil: '<path d="M4 20l1-4.500L16 4.500l3.500 3.500L8.500 19z"/>',
+  link: '<path d="M10 14a4.2 4.2 0 0 0 6 0l3-3a4.2 4.2 0 0 0-6-6l-1.2 1.2M14 10a4.2 4.2 0 0 0-6 0l-3 3a4.2 4.2 0 0 0 6 6l1.2-1.2"/>',
+  browse: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4H4v12h4"/>',
   horn: '<path d="M4 10v4h3l8 5V5l-8 5zM18.500 9.500a4 4 0 0 1 0 5"/>',
   pause: '<path d="M8 5v14M16 5v14"/>',
@@ -63,17 +65,17 @@ const chatWith = (id) => (isOwn(id) ? state.own : person(id) ?? group(id));
 const code = (id) => id.slice(0, 16).toUpperCase().match(/.{4}/g).join('-');
 const initials = (n) => n.split(/[\s._-]+/).filter(Boolean).map((w) => [...w][0]).slice(0, 2).join('').toUpperCase();
 const avatar = (p) =>
-  `<span class="avatar ${p.members ? 'square ' : ''}tone${parseInt(p.id.slice(0, 4), 16) % 6}">${esc(initials(p.name.replace(/ \(Anda\)$/, '')))}${p.photo ? `<img alt="" data-media="${esc(p.photo)}" data-from="${esc(p.owner ?? p.id)}">` : ''}${'online' in p ? `<i class="${p.online ? 'on' : ''}"></i>` : ''}</span>`;
+  `<span class="avatar ${p.members ? 'square ' : ''}tone${parseInt(p.id.slice(0, 4), 16) % 6}">${esc(initials(p.name.replace(/ \((?:Anda|You)\)$/, '')))}${p.photo ? `<img alt="" data-media="${esc(p.photo)}" data-from="${esc(p.owner ?? p.id)}">` : ''}${'online' in p ? `<i class="${p.online ? 'on' : ''}"></i>` : ''}</span>`;
 const iconBtn = (act, id, ic, label, off = false) =>
   `<button class="icon-btn" type="button" data-act="${act}" data-id="${esc(id)}" aria-label="${label}" title="${label}" ${off ? 'disabled' : ''}>${icon(ic)}</button>`;
-const callBtn = (p) => iconBtn('call', p.id, 'phone', 'Telepon', !p.online) + iconBtn('videoCall', p.id, 'video', 'Video call', !p.online);
+const callBtn = (p) => iconBtn('call', p.id, 'phone', tr('Telepon'), !p.online) + iconBtn('videoCall', p.id, 'video', 'Video call', !p.online);
 
-const hour = (ts) => new Date(ts).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+const hour = (ts) => new Date(ts).toLocaleTimeString(LOCALE(), { hour: '2-digit', minute: '2-digit' });
 const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
 function day(ts) {
-  if (sameDay(ts, Date.now())) return 'Hari ini';
-  if (sameDay(ts, Date.now() - 864e5)) return 'Kemarin';
-  return new Date(ts).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+  if (sameDay(ts, Date.now())) return tr('Hari ini');
+  if (sameDay(ts, Date.now() - 864e5)) return tr('Kemarin');
+  return new Date(ts).toLocaleDateString(LOCALE(), { day: 'numeric', month: 'short', year: 'numeric' });
 }
 const when = (ts) => (sameDay(ts, Date.now()) ? hour(ts) : day(ts));
 
@@ -105,7 +107,7 @@ function putList(el, parts) {
 
 let toastTimer;
 function toast(text) {
-  $('#toast').textContent = text?.message ?? text;
+  $('#toast').textContent = trPc(text?.message ?? text);
   $('#toast').classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => $('#toast').classList.remove('show'), 4000);
@@ -119,8 +121,8 @@ function showUpdating(text) {
   document.querySelectorAll('[data-update]').forEach((el) => { el.textContent = text || 'Update'; });
 }
 const updateHtml = () => (newVersion
-  ? `<button class="btn" data-act="update"><span data-update>${updating || 'Update'}</span> ke ${esc(newVersion)}</button>`
-  : '<button class="btn quiet" data-act="checkUpdate">Periksa update</button>');
+  ? `<button class="btn" data-act="update"><span data-update>${updating || 'Update'}</span> ${tr('ke {}', esc(newVersion))}</button>`
+  : `<button class="btn quiet" data-act="checkUpdate">${tr('Periksa update')}</button>`);
 async function findUpdate() {
   newVersion = await invoke('check_update');
   update();
@@ -130,8 +132,8 @@ function renderMenu() {
   const unread = [...state.people, ...state.groups].reduce((n, p) => n + (p.muted ? 0 : p.unread), state.own.unread);
   $('#menu').innerHTML = MENU.map(([id, label, ic]) =>
     `<button data-act="page" data-id="${id}" ${state.page === id ? 'aria-current="page"' : ''}>
-      ${icon(ic)}<span>${label}</span>${id === 'chat' && unread ? `<b class="badge">${unread}</b>` : ''}</button>`).join('')
-    + (newVersion ? `<button class="update" data-act="update" title="Pasang versi ${esc(newVersion)}">${icon('update')}<span data-update>${updating || 'Update'}</span></button>` : '');
+      ${icon(ic)}<span>${tr(label)}</span>${id === 'chat' && unread ? `<b class="badge">${unread}</b>` : ''}</button>`).join('')
+    + (newVersion ? `<button class="update" data-act="update" title="${tr('Pasang versi {}', esc(newVersion))}">${icon('update')}<span data-update>${updating || 'Update'}</span></button>` : '');
   put($('#me'), avatar({ id: state.me.id, name: state.me.name, photo: state.me.photo }));
 }
 
@@ -143,20 +145,20 @@ function chatListHtml() {
   // Chat ke diri sendiri selalu paling atas.
   const items = [state.own, ...chats.sort((a, b) => b.order - a.order)].filter((p) => p.name.toLowerCase().includes(q));
   const inside = q ? foundHtml(typed) : '';
-  if (!items.length && !inside) return '<p class="none">Tidak ada nama atau pesan yang cocok.</p>';
+  if (!items.length && !inside) return `<p class="none">${tr('Tidak ada nama atau pesan yang cocok.')}</p>`;
   return items.map((p) => `<button class="chat-item" data-act="open" data-id="${p.id}" ${state.chat === p.id ? 'aria-current="true"' : ''}>
       ${avatar(p)}
-      <span class="chat-text"><strong>${esc(p.name)}${p.muted ? icon('mute') : ''}</strong>${typingHtml(p) || roomHtml(p) || songHtml(p.song) || `<small>${isOwn(p.id) ? esc(ownLast(p.last)) : p.members ? esc(groupLast(p)) : p.last ? (p.last.me ? 'Anda: ' : '') + esc(lastText(p.last)) : 'Belum ada pesan'}</small>`}</span>
+      <span class="chat-text"><strong>${esc(p.name)}${p.muted ? icon('mute') : ''}</strong>${typingHtml(p) || roomHtml(p) || songHtml(p.song) || `<small>${isOwn(p.id) ? esc(ownLast(p.last)) : p.members ? esc(groupLast(p)) : p.last ? (p.last.me ? `${tr('Anda:')} ` : '') + esc(lastText(p.last)) : tr('Belum ada pesan')}</small>`}</span>
       <span class="chat-side"><time>${p.last ? when(p.last.ts) : ''}</time>${p.unread ? `<b class="badge ${p.muted ? 'calm' : ''}">${p.unread}</b>` : ''}</span>
-    </button>`).join('') + (chats.length || q ? '' : '<p class="none">Belum ada percakapan lain. Pilih orang di menu Kontak.</p>') + inside;
+    </button>`).join('') + (chats.length || q ? '' : `<p class="none">${tr('Belum ada percakapan lain. Pilih orang di menu Kontak.')}</p>`) + inside;
 }
 
 // Satu elemen untuk tiap isi daftar.
 function messageParts(p) {
-  const typed = typing(p).length ? [`<div class="msg" role="status" aria-label="Sedang mengetik">${DOTS}</div>`] : [];
-  if (!state.messages.length && isOwn(p.id)) return ['<p class="none">Belum ada apa-apa di sini. Tulis catatan, atau seret file ke sini.</p>'];
-  if (!state.messages.length && !typed.length) return ['<p class="none">Belum ada pesan. Kirim pesan pertama.</p>'];
-  const status = { sent: '✓ Terkirim', read: '✓✓ Dibaca', wait: p.online ? 'Mengirim' : 'Menunggu online' };
+  const typed = typing(p).length ? [`<div class="msg" role="status" aria-label="${tr('Sedang mengetik')}">${DOTS}</div>`] : [];
+  if (!state.messages.length && isOwn(p.id)) return [`<p class="none">${tr('Belum ada apa-apa di sini. Tulis catatan, atau seret file ke sini.')}</p>`];
+  if (!state.messages.length && !typed.length) return [`<p class="none">${tr('Belum ada pesan. Kirim pesan pertama.')}</p>`];
+  const status = { sent: tr('✓ Terkirim'), read: tr('✓✓ Dibaca'), wait: p.online ? tr('Mengirim') : tr('Menunggu online') };
   let prev = 0;
   return state.messages.flatMap((m, i) => {
     const label = sameDay(m.ts, prev) ? [] : [`<p class="day">${day(m.ts)}</p>`];
@@ -167,8 +169,8 @@ function messageParts(p) {
       const f = { peer: p.id, uid: m.uid, me: m.me, name: m.text, ...m.file };
       return [...label, fileMessageHtml(f, m)];
     }
-    return [...label, `<div class="msg ${m.me ? 'mine' : ''} ${photoOf(m.text) ? 'media' : ''}" data-uid="${esc(m.uid)}">${toolsHtml(m)}${urgentHtml(m)}${quoteHtml(m)}${m.gone ? GONE : textHtml(m, p.id)}
-      <small class="meta">${hour(m.ts)}${m.edited ? ' · diedit' : ''}${m.me && !m.gone ? ` · ${status[m.status]}` : ''}${keepHtml(m)}</small>${reactsHtml(m)}</div>`];
+    return [...label, `<div class="msg ${m.me ? 'mine' : ''} ${photoOf(m.text) ? 'media' : ''}" data-uid="${esc(m.uid)}">${toolsHtml(m)}${urgentHtml(m)}${quoteHtml(m)}${m.gone ? goneHtml() : textHtml(m, p.id)}
+      <small class="meta">${hour(m.ts)}${m.edited ? ` · ${tr('diedit')}` : ''}${m.me && !m.gone ? ` · ${status[m.status]}` : ''}${keepHtml(m)}</small>${reactsHtml(m)}</div>`];
   }).concat(typed);
 }
 
@@ -178,14 +180,14 @@ function updateChat(toBottom) {
   if (!$('#chat-list')) return;
   put($('#chat-list'), chatListHtml());
   const online = state.people.filter((p) => p.online).length;
-  $('#net').innerHTML = `<i class="${online ? 'on' : ''}"></i><span>${online} orang online<small>${state.me.ip === '-' ? 'Tidak ada jaringan' : `IP Anda ${esc(state.me.ip)}`}</small>${songHtml(state.me.song)}</span>`;
+  $('#net').innerHTML = `<i class="${online ? 'on' : ''}"></i><span>${tr('{} orang online', online)}<small>${state.me.ip === '-' ? tr('Tidak ada jaringan') : tr('IP Anda {}', esc(state.me.ip))}</small>${songHtml(state.me.song)}</span>`;
   const p = state.chat && chatWith(state.chat);
   // Percakapan baru dipilih, tetapi layarnya belum digambar. render() segera menyusul.
   if (!p || shownChat !== state.chat) return;
-  put($('#room-head'), `<span class="back">${iconBtn('close', '', 'back', 'Kembali')}</span>${isOwn(p.id) ? ownHeadHtml(p) : p.members ? groupHeadHtml(p) : `${avatar(p)}
-    <div class="grow"><h2>${esc(p.name)}</h2>${typingHtml(p) || songTalkHtml(p) || `<small>${p.online ? `Online di ${esc(p.pc)}` : `Terakhir online ${when(p.last_seen)}`}</small>`}</div>${callBtn(p)}${p.last ? iconBtn('askDeleteChat', p.id, 'trash', 'Hapus chat') : ''}`}`);
+  put($('#room-head'), `<span class="back">${iconBtn('close', '', 'back', tr('Kembali'))}</span>${isOwn(p.id) ? ownHeadHtml(p) : p.members ? groupHeadHtml(p) : `${avatar(p)}
+    <div class="grow"><h2>${esc(p.name)}</h2>${typingHtml(p) || songTalkHtml(p) || `<small>${p.online ? tr('Online di {}', esc(p.pc)) : tr('Terakhir online {}', when(p.last_seen))}</small>`}</div>${callBtn(p)}${p.last ? iconBtn('askDeleteChat', p.id, 'trash', tr('Hapus chat')) : ''}`}`);
   $('#notice').hidden = isOwn(p.id) || (p.members ? p.state === 'in' : p.online);
-  $('#notice').textContent = p.members ? 'Anda bukan anggota grup ini lagi.' : `${p.name} sedang offline. Pesan terkirim saat Anda berdua online.`;
+  $('#notice').textContent = p.members ? tr('Anda bukan anggota grup ini lagi.') : tr('{} sedang offline. Pesan terkirim saat Anda berdua online.', p.name);
   $('#composer').hidden = !!p.members && p.state !== 'in';
   drawReply();
   const m = $('#messages');
@@ -201,39 +203,40 @@ function chatPage() {
       <p class="notice" id="notice" hidden></p>
       <div class="picker" id="picker" hidden></div>
       <div class="reply-bar" id="reply-bar" hidden></div>
+      <div class="ahead" id="ahead" hidden></div>
       <form class="composer" id="composer">
-        ${iconBtn('attach', state.chat, 'clip', 'Kirim file')}
-        ${iconBtn('emoji', '', 'smile', 'Emoji')}${isOwn(state.chat) ? '' : `${iconBtn('gif', '', 'gif', 'GIF')}${iconBtn('shot', '', 'crop', 'Screenshot')}${iconBtn('urgent', '', 'alert', 'Tandai penting')}${iconBtn('ping', '', 'ping', 'PING!!!')}`}
-        <textarea id="text" rows="1" maxlength="4000" placeholder="Tulis pesan" aria-label="Tulis pesan" title="Enter untuk mengirim, Shift+Enter untuk baris baru"></textarea>
-        <button class="icon-btn primary" id="send" aria-label="Kirim" title="Kirim">${icon('send')}</button>
-        <button class="icon-btn" id="record" type="button" data-act="record" aria-label="Rekam pesan suara" title="Rekam pesan suara">${icon('mic')}</button>
+        ${iconBtn('attach', state.chat, 'clip', tr('Kirim file'))}
+        ${iconBtn('emoji', '', 'smile', 'Emoji')}${isOwn(state.chat) ? '' : `${iconBtn('gif', '', 'gif', 'GIF')}${iconBtn('shot', '', 'crop', 'Screenshot')}${iconBtn('urgent', '', 'alert', tr('Tandai penting'))}${iconBtn('ping', '', 'ping', 'PING!!!')}`}
+        <textarea id="text" rows="1" maxlength="4000" placeholder="${tr('Tulis pesan')}" aria-label="${tr('Tulis pesan')}" title="${tr('Enter untuk mengirim, Shift+Enter untuk baris baru')}"></textarea>
+        <button class="icon-btn primary" id="send" aria-label="${tr('Kirim')}" title="${tr('Kirim')}">${icon('send')}</button>
+        <button class="icon-btn" id="record" type="button" data-act="record" aria-label="${tr('Rekam pesan suara')}" title="${tr('Rekam pesan suara')}">${icon('mic')}</button>
       </form>
-      <div class="rec-bar" role="status"><i></i><span class="grow">Merekam <b id="rec-time">0.00</b></span>
-        <button class="btn quiet" data-act="voiceCancel">Batal</button><button class="btn" data-act="voiceSend">Kirim</button></div>`
-    : `<div class="empty"><h2>Pilih percakapan</h2><p>Atau mulai chat baru dari daftar kontak.</p>
-      <button class="btn" data-act="page" data-id="people">Buka kontak</button></div>`;
+      <div class="rec-bar" role="status"><i></i><span class="grow">${tr('Merekam')} <b id="rec-time">0.00</b></span>
+        <button class="btn quiet" data-act="voiceCancel">${tr('Batal')}</button><button class="btn" data-act="voiceSend">${tr('Kirim')}</button></div>`
+    : `<div class="empty"><h2>${tr('Pilih percakapan')}</h2><p>${tr('Atau mulai chat baru dari daftar kontak.')}</p>
+      <button class="btn" data-act="page" data-id="people">${tr('Buka kontak')}</button></div>`;
   return `<div class="chat ${state.chat ? 'has-room' : ''}">
-    <aside class="list"><header class="list-head"><h1>Chat</h1><span class="icons">${iconBtn('announce', '', 'horn', 'Kirim pengumuman')}${iconBtn('newGroup', '', 'newGroup', 'Buat grup')}</span></header>
-      <input type="search" id="search" placeholder="Cari nama atau isi chat" aria-label="Cari nama atau isi chat">
+    <aside class="list"><header class="list-head"><h1>Chat</h1><span class="icons">${iconBtn('announce', '', 'horn', tr('Kirim pengumuman'))}${iconBtn('newGroup', '', 'newGroup', tr('Buat grup'))}</span></header>
+      <input type="search" id="search" placeholder="${tr('Cari nama atau isi chat')}" aria-label="${tr('Cari nama atau isi chat')}">
       <div class="scroll" id="chat-list"></div>
       <footer class="net" id="net"></footer></aside>
     <section class="room">${room}</section></div>`;
 }
 
 /* ---------- Halaman lain ---------- */
-const callsPage = () => '<div class="single"><header class="head"><h1>Panggilan</h1></header><div id="calls"></div></div>';
+const callsPage = () => `<div class="single"><header class="head"><h1>${tr('Panggilan')}</h1></header><div id="calls"></div></div>`;
 
 async function loadCalls() {
   const list = await invoke('calls');
   if (state.page !== 'calls') return;
   const text = (c) => c.result === 'done' ? clock(c.secs)
-    : { missed: c.out ? 'Tidak dijawab' : 'Tak terjawab', rejected: 'Ditolak', busy: 'Sedang sibuk', cancelled: 'Dibatalkan' }[c.result];
+    : { missed: c.out ? tr('Tidak dijawab') : tr('Tak terjawab'), rejected: tr('Ditolak'), busy: tr('Sedang sibuk'), cancelled: tr('Dibatalkan') }[c.result];
   $('#calls').innerHTML = list.length ? `<ul>${list.map((c) => {
-    const p = chatWith(c.peer) ?? { id: c.peer, name: 'Tidak dikenal', online: false };
+    const p = chatWith(c.peer) ?? { id: c.peer, name: tr('Tidak dikenal'), online: false };
     return `<li class="row">${avatar(p)}<div class="grow"><strong class="${c.result === 'missed' && !c.out ? 'bad' : ''}">${esc(p.name)}</strong>
-      <small class="with-icon">${icon(c.out ? 'out' : 'in')}${c.video ? 'Video call' : 'Telepon'}${p.members ? ' grup' : ''} ${c.out ? 'keluar' : 'masuk'} · ${text(c)}</small></div>
+      <small class="with-icon">${icon(c.out ? 'out' : 'in')}${tr(`${c.video ? 'Video call' : 'Telepon'}${p.members ? ' grup' : ''} ${c.out ? 'keluar' : 'masuk'}`)} · ${text(c)}</small></div>
       <time>${day(c.ts)}, ${hour(c.ts)}</time>${p.members ? roomBtns(p) : callBtn(p)}</li>`;
-  }).join('')}</ul>` : '<p class="none">Belum ada panggilan. Telepon seseorang dari menu Kontak.</p>';
+  }).join('')}</ul>` : `<p class="none">${tr('Belum ada panggilan. Telepon seseorang dari menu Kontak.')}</p>`;
 }
 
 // Nama perangkat baru terlihat setelah izin mikrofon pernah diberikan.
@@ -243,25 +246,25 @@ async function loadDevices() {
     const el = $(`#${id}`);
     if (!el) return;
     const found = list.filter((d) => d.kind === kind && d.label && !['default', 'communications'].includes(d.deviceId));
-    el.innerHTML = '<option value="">Bawaan Windows</option>' + found.map((d) =>
+    el.innerHTML = `<option value="">${tr('Bawaan Windows')}</option>` + found.map((d) =>
       `<option value="${esc(d.deviceId)}" ${localStorage[id] === d.deviceId ? 'selected' : ''}>${esc(d.label)}</option>`).join('');
   }
 }
 
 function groupsHtml() {
   const group = (title, list) => list.length ? `<h2 class="group">${title} (${list.length})</h2><ul>${list.map((p) =>
-    `<li class="row">${avatar(p)}<div class="grow"><strong>${esc(p.name)}${p.id === state.me.main_pc ? ' (PC utama)' : ''}</strong>
-      <small>${esc(p.pc)} · ${esc(p.ip)} · kode ${code(p.id)}</small>${songTalkHtml(p)}</div>
+    `<li class="row">${avatar(p)}<div class="grow"><strong>${esc(p.name)}${p.id === state.me.main_pc ? ` ${tr('(PC utama)')}` : ''}</strong>
+      <small>${esc(p.pc)} · ${esc(p.ip)} · ${tr('kode {}', code(p.id))}</small>${songTalkHtml(p)}</div>
       ${iconBtn('open', p.id, 'chat', 'Chat')}${callBtn(p)}</li>`).join('')}</ul>` : '';
-  if (!state.people.length) return '<p class="none">Belum ada orang lain. Buka aplikasi ini di PC lain pada jaringan yang sama.</p>';
+  if (!state.people.length) return `<p class="none">${tr('Belum ada orang lain. Buka aplikasi ini di PC lain pada jaringan yang sama.')}</p>`;
   return group('Online', state.people.filter((p) => p.online)) + group('Offline', state.people.filter((p) => !p.online));
 }
 
-const peoplePage = () => `<div class="single"><header class="head"><h1>Kontak</h1></header>
-    <p class="lead">Orang di jaringan yang sama muncul otomatis.</p>
+const peoplePage = () => `<div class="single"><header class="head"><h1>${tr('Kontak')}</h1></header>
+    <p class="lead">${tr('Orang di jaringan yang sama muncul otomatis.')}</p>
     <div id="groups"></div>
-    <form class="ip" id="ip-form"><label for="ip">Tidak muncul? Hubungkan lewat alamat IP</label>
-      <div><input id="ip" placeholder="192.168.1.50" inputmode="decimal" autocomplete="off"><button class="btn">Hubungkan</button></div></form></div>`;
+    <form class="ip" id="ip-form"><label for="ip">${tr('Tidak muncul? Hubungkan lewat alamat IP')}</label>
+      <div><input id="ip" placeholder="192.168.1.50" inputmode="decimal" autocomplete="off"><button class="btn">${tr('Hubungkan')}</button></div></form></div>`;
 
 // Pilihan yang disimpan di PC ini. Yang pertama adalah bawaannya.
 const CHOICES = ['micStart', 'camStart', 'ringView', 'callView', 'hotkeys'];
@@ -271,56 +274,58 @@ const choice = (key, list) => `<select id="${key}">${list.map(([v, t]) =>
 function settingsPage() {
   const theme = localStorage.theme || 'system';
   const opt = (v, t) => `<option value="${v}" ${theme === v ? 'selected' : ''}>${t}</option>`;
-  return `<div class="single"><header class="head"><h1>Pengaturan</h1></header>
-    <h2 class="group">Profil</h2>
+  return `<div class="single"><header class="head"><h1>${tr('Pengaturan')}</h1></header>
+    <h2 class="group">${tr('Profil')}</h2>
     <div id="photo-row">${photoHtml()}</div>
-    <form class="set" id="name-form"><label for="name">Nama yang dilihat orang lain</label>
-      <div><input id="name" maxlength="40" required value="${esc(state.me.name)}"><button class="btn">Simpan</button></div></form>
-    <div class="set"><span>Komputer ini</span><span class="value">${esc(state.me.pc)} · ${esc(state.me.ip)}</span></div>
-    <div class="set"><span>Kode PC ini<small class="hint">Cocokkan dengan kode di Kontak PC lain untuk memastikan orangnya benar</small></span>
+    <form class="set" id="name-form"><label for="name">${tr('Nama yang dilihat orang lain')}</label>
+      <div><input id="name" maxlength="40" required value="${esc(state.me.name)}"><button class="btn">${tr('Simpan')}</button></div></form>
+    <div class="set"><span>${tr('Komputer ini')}</span><span class="value">${esc(state.me.pc)} · ${esc(state.me.ip)}</span></div>
+    <div class="set"><span>${tr('Kode PC ini')}<small class="hint">${tr('Cocokkan dengan kode di Kontak PC lain untuk memastikan orangnya benar')}</small></span>
       <span class="value">${code(state.me.id)}</span></div>
     <h2 class="group">Auto answer</h2>
-    <div class="set"><label for="main-pc">PC utama<small class="hint">Telepon dari PC ini langsung tersambung tanpa ditekan. Mikrofon dan kamera Anda tetap mati sampai Anda menekannya. Telepon dari PC lain berdering biasa.</small></label>
-      <select id="main-pc"><option value="">Tidak ada</option>${state.people.map((p) =>
+    <div class="set"><label for="main-pc">${tr('PC utama')}<small class="hint">${tr('Telepon dari PC ini langsung tersambung tanpa ditekan. Mikrofon dan kamera Anda tetap mati sampai Anda menekannya. Telepon dari PC lain berdering biasa.')}</small></label>
+      <select id="main-pc"><option value="">${tr('Tidak ada')}</option>${state.people.map((p) =>
         `<option value="${p.id}" ${p.id === state.me.main_pc ? 'selected' : ''}>${esc(p.name)} · ${code(p.id)}</option>`).join('')}</select></div>
-    <h2 class="group">Suara dan video</h2>
-    <div class="set"><label for="mic">Mikrofon</label><select id="mic"><option value="">Bawaan Windows</option></select></div>
-    <div class="set"><label for="speaker">Speaker</label><select id="speaker"><option value="">Bawaan Windows</option></select></div>
-    <div class="set"><label for="cam">Kamera</label><select id="cam"><option value="">Bawaan Windows</option></select></div>
-    <h2 class="group">Saat menelepon</h2>
-    <div class="set"><label for="micStart">Mikrofon saat panggilan tersambung</label>${choice('micStart', [['on', 'Langsung nyala'], ['off', 'Mati dulu']])}</div>
-    <div class="set"><label for="camStart">Kamera saat video call tersambung</label>${choice('camStart', [['on', 'Langsung nyala'], ['off', 'Mati dulu']])}</div>
-    <div class="set"><label for="ringView">Panggilan masuk saat Anda di program lain<small class="hint">Bisa dikecilkan atau dibesarkan juga selama berdering</small></label>${choice('ringView', [['big', 'Besar'], ['small', 'Kecil']])}</div>
-    <div class="set"><label for="callView">Tampilan saat Anda di program lain<small class="hint">Suara dan dering tetap terdengar pada kedua pilihan. Selama Anda berbagi layar, panggilan selalu tampil.</small></label>${choice('callView', [['bar', 'Tampil kecil di atasnya'], ['hide', 'Disembunyikan']])}</div>
-    <h2 class="group">Tombol pintas</h2>
-    <div class="set"><label for="hotkeys">Tombol pintas saat telepon<small class="hint">Berfungsi juga saat Anda di program lain atau game. Hanya aktif selama ada panggilan.</small></label>${choice('hotkeys', [['on', 'Aktif'], ['off', 'Mati']])}</div>
-    ${[['Terima telepon', 'T'], ['Mikrofon nyala atau mati', 'M'], ['Tolak atau akhiri telepon', 'E']].map(([t, k]) =>
+    <h2 class="group">${tr('Suara dan video')}</h2>
+    <div class="set"><label for="mic">${tr('Mikrofon')}</label><select id="mic"><option value="">${tr('Bawaan Windows')}</option></select></div>
+    <div class="set"><label for="speaker">Speaker</label><select id="speaker"><option value="">${tr('Bawaan Windows')}</option></select></div>
+    <div class="set"><label for="cam">${tr('Kamera')}</label><select id="cam"><option value="">${tr('Bawaan Windows')}</option></select></div>
+    <h2 class="group">${tr('Saat menelepon')}</h2>
+    <div class="set"><label for="micStart">${tr('Mikrofon saat panggilan tersambung')}</label>${choice('micStart', [['on', tr('Langsung nyala')], ['off', tr('Mati dulu')]])}</div>
+    <div class="set"><label for="camStart">${tr('Kamera saat video call tersambung')}</label>${choice('camStart', [['on', tr('Langsung nyala')], ['off', tr('Mati dulu')]])}</div>
+    <div class="set"><label for="ringView">${tr('Panggilan masuk saat Anda di program lain')}<small class="hint">${tr('Bisa dikecilkan atau dibesarkan juga selama berdering')}</small></label>${choice('ringView', [['big', tr('Besar')], ['small', tr('Kecil')]])}</div>
+    <div class="set"><label for="callView">${tr('Tampilan saat Anda di program lain')}<small class="hint">${tr('Suara dan dering tetap terdengar pada kedua pilihan. Selama Anda berbagi layar, panggilan selalu tampil.')}</small></label>${choice('callView', [['bar', tr('Tampil kecil di atasnya')], ['hide', tr('Disembunyikan')]])}</div>
+    <h2 class="group">${tr('Tombol pintas')}</h2>
+    <div class="set"><label for="hotkeys">${tr('Tombol pintas saat telepon')}<small class="hint">${tr('Berfungsi juga saat Anda di program lain atau game. Hanya aktif selama ada panggilan.')}</small></label>${choice('hotkeys', [['on', tr('Aktif')], ['off', tr('Mati')]])}</div>
+    ${[[tr('Terima telepon'), 'T'], [tr('Mikrofon nyala atau mati'), 'M'], [tr('Tolak atau akhiri telepon'), 'E']].map(([t, k]) =>
       `<div class="set"><span>${t}</span><span class="keys"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>${k}</kbd></span></div>`).join('')}
-    <h2 class="group">File</h2>
-    <div class="set"><span>Folder file diterima<small class="hint">${esc(state.me.folder)}</small></span>
-      <button class="btn quiet" data-act="pickFolder">Ganti folder</button></div>
-    <div class="set"><label for="autoMedia">Foto dan video langsung tampil<small class="hint">Sampai 25 MB diterima tanpa ditanya dulu, dan disimpan di folder di atas. File lain tetap menunggu tombol Terima.</small></label>
-      <select id="autoMedia"><option value="on">Aktif</option><option value="off" ${state.me.auto_media ? '' : 'selected'}>Mati</option></select></div>
-    <h2 class="group">Lagu</h2>
-    <div class="set"><label for="shareSong">Tampilkan lagu yang saya dengar<small class="hint">Muncul di bawah nama Anda di PC lain. Dengan pilihan browser, judul video yang Anda tonton juga terlihat orang lain.</small><small class="hint" id="my-song"></small></label>
-      <select id="shareSong">${[['off', 'Mati'], ['music', 'Aplikasi musik saja'], ['all', 'Aplikasi musik dan browser']].map(([v, t]) =>
+    <h2 class="group">${tr('File')}</h2>
+    <div class="set"><span>${tr('Folder file diterima')}<small class="hint">${esc(state.me.folder)}</small></span>
+      <button class="btn quiet" data-act="pickFolder">${tr('Ganti folder')}</button></div>
+    <div class="set"><label for="autoMedia">${tr('Foto dan video langsung tampil')}<small class="hint">${tr('Sampai 25 MB diterima tanpa ditanya dulu, dan disimpan di folder di atas. File lain tetap menunggu tombol Terima.')}</small></label>
+      <select id="autoMedia"><option value="on">${tr('Aktif')}</option><option value="off" ${state.me.auto_media ? '' : 'selected'}>${tr('Mati')}</option></select></div>
+    <h2 class="group">${tr('Lagu')}</h2>
+    <div class="set"><label for="shareSong">${tr('Tampilkan lagu yang saya dengar')}<small class="hint">${tr('Muncul di bawah nama Anda di PC lain. Dengan pilihan browser, judul video yang Anda tonton juga terlihat orang lain.')}</small><small class="hint" id="my-song"></small></label>
+      <select id="shareSong">${[['off', tr('Mati')], ['music', tr('Aplikasi musik saja')], ['all', tr('Aplikasi musik dan browser')]].map(([v, t]) =>
         `<option value="${v}" ${state.me.share_song === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
-    <h2 class="group">Aplikasi</h2>
-    <div class="set"><span>LAN Messenger<small class="hint">Dibuat oleh</small></span><strong class="author">Okai Wahyudi</strong></div>
-    <div class="set"><span>Versi ${esc(state.version)}<small class="hint">Saat update, aplikasi tertutup sebentar lalu terbuka lagi. Chat dan pengaturan tetap ada.</small></span><span id="update-row">${updateHtml()}</span></div>
-    <div class="set"><label for="searchNear">Cari orang di jaringan lain<small class="hint">Setiap 5 menit aplikasi memeriksa WiFi atau jaringan lain tempat kontak Anda berada, supaya pengguna baru di sana ikut muncul. Di kantor, tanyakan dulu ke tim IT.</small></label>
-      <select id="searchNear"><option value="on">Aktif</option><option value="off" ${state.me.search ? '' : 'selected'}>Mati</option></select></div>
-    <div class="set"><label for="startup">Buka otomatis saat PC menyala<small class="hint">Langsung siap di ikon dekat jam, tanpa menampilkan jendela</small></label>
-      <select id="startup"><option value="on">Aktif</option><option value="off">Mati</option></select></div>
-    <div class="set"><label for="notify">Notifikasi pesan baru<small class="hint">Pesan biasa tampil kecil di pojok layar dan hilang sendiri. Pesan penting dan PING tampil besar sampai dibuka atau ditutup.</small></label>
-      <select id="notify">${[['full', 'Nama dan isi pesan'], ['name', 'Nama saja'], ['off', 'Mati']].map(([v, t]) =>
+    <h2 class="group">${tr('Aplikasi')}</h2>
+    <div class="set"><label for="language">${tr('Bahasa')}<small class="hint">${tr('Berlaku untuk menu, tombol, dan notifikasi. Isi chat tidak diterjemahkan.')}</small></label>
+      <select id="language">${LANGUAGES.map(([v, t]) => `<option value="${v}" ${state.me.language === v ? 'selected' : ''}>${v === 'system' ? tr(t) : t}</option>`).join('')}</select></div>
+    <div class="set"><span>LAN Messenger<small class="hint">${tr('Dibuat oleh')}</small></span><strong class="author">Okai Wahyudi</strong></div>
+    <div class="set"><span>${tr('Versi {}', esc(state.version))}<small class="hint">${tr('Saat update, aplikasi tertutup sebentar lalu terbuka lagi. Chat dan pengaturan tetap ada.')}</small></span><span id="update-row">${updateHtml()}</span></div>
+    <div class="set"><label for="searchNear">${tr('Cari orang di jaringan lain')}<small class="hint">${tr('Setiap 5 menit aplikasi memeriksa WiFi atau jaringan lain tempat kontak Anda berada, supaya pengguna baru di sana ikut muncul. Di kantor, tanyakan dulu ke tim IT.')}</small></label>
+      <select id="searchNear"><option value="on">${tr('Aktif')}</option><option value="off" ${state.me.search ? '' : 'selected'}>${tr('Mati')}</option></select></div>
+    <div class="set"><label for="startup">${tr('Buka otomatis saat PC menyala')}<small class="hint">${tr('Langsung siap di ikon dekat jam, tanpa menampilkan jendela')}</small></label>
+      <select id="startup"><option value="on">${tr('Aktif')}</option><option value="off">${tr('Mati')}</option></select></div>
+    <div class="set"><label for="notify">${tr('Notifikasi pesan baru')}<small class="hint">${tr('Pesan biasa tampil kecil di pojok layar dan hilang sendiri. Pesan penting dan PING tampil besar sampai dibuka atau ditutup.')}</small></label>
+      <select id="notify">${[['full', tr('Nama dan isi pesan')], ['name', tr('Nama saja')], ['off', tr('Mati')]].map(([v, t]) =>
         `<option value="${v}" ${state.me.notify === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
-    <div class="set"><label for="sound">Bunyi pesan</label><div><button class="btn quiet" data-act="testSound">Dengarkan</button>
-      <select id="sound">${SOUNDS.map(([v, t]) => `<option value="${v}" ${(localStorage.sound || 'lonceng') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div></div>
-    <div class="set"><label for="remind">Buka aplikasi jika pesan penting belum dibalas<small class="hint">Hanya untuk pesan yang ditandai penting dan PING. Jendela muncul di depan, tanpa mengganggu yang sedang Anda ketik di program lain</small></label>
-      <select id="remind">${[[5, 'Setelah 5 menit'], [15, 'Setelah 15 menit'], [30, 'Setelah 30 menit'], [60, 'Setelah 1 jam'], [0, 'Mati']].map(([v, t]) =>
+    <div class="set"><label for="sound">${tr('Bunyi pesan')}</label><div><button class="btn quiet" data-act="testSound">${tr('Dengarkan')}</button>
+      <select id="sound">${SOUNDS.map(([v, t]) => `<option value="${v}" ${(localStorage.sound || 'lonceng') === v ? 'selected' : ''}>${tr(t)}</option>`).join('')}</select></div></div>
+    <div class="set"><label for="remind">${tr('Buka aplikasi jika pesan penting belum dibalas')}<small class="hint">${tr('Hanya untuk pesan yang ditandai penting dan PING. Jendela muncul di depan, tanpa mengganggu yang sedang Anda ketik di program lain')}</small></label>
+      <select id="remind">${[[5, tr('Setelah 5 menit')], [15, tr('Setelah 15 menit')], [30, tr('Setelah 30 menit')], [60, tr('Setelah 1 jam')], [0, tr('Mati')]].map(([v, t]) =>
         `<option value="${v}" ${state.me.remind === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
-    <div class="set"><label for="theme">Tema</label><select id="theme">${opt('system', 'Ikuti Windows')}${opt('light', 'Terang')}${opt('dark', 'Gelap')}</select></div></div>`;
+    <div class="set"><label for="theme">${tr('Tema')}</label><select id="theme">${opt('system', tr('Ikuti Windows'))}${opt('light', tr('Terang'))}${opt('dark', tr('Gelap'))}</select></div></div>`;
 }
 
 const PAGES = {
@@ -351,6 +356,7 @@ function render() {
   shownChat = state.chat;
   if ($('#text')) $('#text').value = drafts[state.chat] ?? '';
   update(true);
+  checkLink(0);
   if (state.page === 'calls') loadCalls().catch(toast);
   loadPhones().catch(toast);
   if (state.page === 'settings') {
@@ -382,7 +388,7 @@ async function refresh() {
       markRead();
     } while (again);
   } catch (e) {
-    toast(`Data gagal dimuat: ${e}`);
+    toast(tr('Data gagal dimuat: {}', e));
   } finally {
     loading = false;
   }
@@ -414,13 +420,13 @@ const ACTIONS = {
   acceptVideo: () => accept(call, true),
   hangup,
   checkUpdate: async () => {
-    toast('Memeriksa update');
+    toast(tr('Memeriksa update'));
     await findUpdate();
-    toast(newVersion ? `Versi ${newVersion} tersedia` : 'Aplikasi sudah versi terbaru');
+    toast(newVersion ? tr('Versi {} tersedia', newVersion) : tr('Aplikasi sudah versi terbaru'));
   },
   update: async () => {
     if (updating) return;
-    showUpdating('Menyiapkan');
+    showUpdating(tr('Menyiapkan'));
     try { await invoke('install_update'); } finally { showUpdating(''); }
   },
   mic: toggleMic,
@@ -432,7 +438,7 @@ const ACTIONS = {
   ringBig: () => ringSize(false),
   callChat: toggleCallChat,
   mini: () => invoke('set_mini', { on: !mini }),
-  testSound: () => (localStorage.sound === 'none' ? toast('Bunyi pesan dimatikan') : playSound()),
+  testSound: () => (localStorage.sound === 'none' ? toast(tr('Bunyi pesan dimatikan')) : playSound()),
   ...FILE_ACTIONS,
   ...GROUP_ACTIONS,
   ...MEDIA_ACTIONS,
@@ -441,6 +447,7 @@ const ACTIONS = {
   ...LIVE_ACTIONS,
   ...ROOM_ACTIONS,
   ...MENU_ACTIONS,
+  ...LINK_ACTIONS,
   ...FIND_ACTIONS,
   ...VOICE_ACTIONS,
   ...SHOT_ACTIONS,
@@ -471,27 +478,30 @@ const FORMS = {
         return drawReply();
       }
       await sendText(chat, text);
+      cuts.delete(chat);
     } catch (e) {
       input.value = text;
       throw e;
+    } finally {
+      checkLink(0);
     }
     $('#messages').scrollTop = $('#messages').scrollHeight;
   },
   'name-form': async () => {
     await invoke('set_name', { name: $('#name').value });
-    toast('Nama disimpan');
+    toast(tr('Nama disimpan'));
   },
   'ip-form': async (form) => {
     const button = form.querySelector('button');
     button.disabled = true;
-    button.textContent = 'Menghubungkan';
+    button.textContent = tr('Menghubungkan');
     try {
       await invoke('add_ip', { ip: $('#ip').value });
       $('#ip').value = '';
-      toast('Terhubung');
+      toast(tr('Terhubung'));
     } finally {
       button.disabled = false;
-      button.textContent = 'Hubungkan';
+      button.textContent = tr('Hubungkan');
     }
   },
 };
@@ -515,7 +525,16 @@ document.addEventListener('change', (e) => {
   if (id === 'notify') invoke('set_notify', { mode: value }).catch(toast);
   if (id === 'main-pc') {
     invoke('set_main_pc', { id: value })
-      .then(() => toast(value ? `Telepon dari ${person(value).name} akan tersambung otomatis` : 'Auto answer dimatikan'), toast);
+      .then(() => toast(value ? tr('Telepon dari {} akan tersambung otomatis', person(value).name) : tr('Auto answer dimatikan')), toast);
+  }
+  if (id === 'language') {
+    invoke('set_language', { to: value }).then(async () => {
+      Object.assign(state, await invoke('snapshot'));
+      setLang(state.me.lang);
+      render();
+      renderCall();
+      $('#language')?.focus();
+    }).catch(toast);
   }
   if (id === 'theme') {
     localStorage.theme = e.target.value;
@@ -534,22 +553,23 @@ document.documentElement.dataset.theme = localStorage.theme || 'system';
   await listen('ping', (e) => onPing(e.payload));
   await listen('progress', (e) => onProgress(e.payload));
   await listen('tauri://drag-drop', (e) => onDrop(e.payload.paths));
-  await listen('update', (e) => showUpdating(e.payload.size ? `${percent(e.payload.done, e.payload.size)}%` : 'Mengunduh'));
+  await listen('update', (e) => showUpdating(e.payload.size ? `${percent(e.payload.done, e.payload.size)}%` : tr('Mengunduh')));
   await listen('open-chat', ({ payload: id }) => {
     if (call) return showCallChat(id).catch(toast);
     if (state.chat !== id || state.page !== 'chat') ACTIONS.open(id).catch(toast);
   });
   await listen('opened', () => { markRead(); loadPhones().catch(toast); });
   await listen('phones', (e) => onPhones(e.payload));
-  await listen('remind', (e) => toast(`Pesan dari ${person(e.payload)?.name ?? 'seseorang'} belum Anda balas`));
+  await listen('remind', (e) => toast(tr('Pesan dari {} belum Anda balas', person(e.payload)?.name ?? tr('seseorang'))));
   await listen('hotkey', (e) => Promise.resolve(call && ACTIONS[e.payload]()).catch(toast));
   await listen('mini', (e) => onMini(e.payload));
   await listen('room', (e) => onRoom(e.payload).catch(toast));
   await listen('call', (e) => onSignal(e.payload).catch(toast));
   state.version = await window.__TAURI__.app.getVersion();
   Object.assign(state, await invoke('snapshot'));
+  setLang(state.me.lang);
   render();
-  if (localStorage.version && localStorage.version !== state.version) toast(`Aplikasi sekarang versi ${state.version}`);
+  if (localStorage.version && localStorage.version !== state.version) toast(tr('Aplikasi sekarang versi {}', state.version));
   localStorage.version = state.version;
   // Diam saja jika sedang tanpa internet: chat dan telepon tidak membutuhkannya.
   const quiet = () => updating || findUpdate().catch(() => {});

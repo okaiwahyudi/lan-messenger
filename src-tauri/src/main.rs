@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod bahasa;
 mod call_window;
 mod changes;
 mod files;
@@ -14,11 +15,14 @@ mod phone;
 mod preview;
 mod rooms;
 mod screen;
+mod site;
 mod startup;
 mod store;
+mod stun;
 mod update;
 mod upstream;
 
+use bahasa::t;
 use node::{now, Event, Node, Snapshot};
 use std::{
     net::Ipv4Addr,
@@ -32,6 +36,7 @@ use tauri::{
     AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent,
 };
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
 
 pub(crate) fn open_window(app: &AppHandle) {
     call_window::grow(app);
@@ -71,14 +76,29 @@ fn messages(node: App, peer: &str, upto: Option<&str>) -> Result<Vec<Message>, S
 }
 
 #[tauri::command]
-fn send(app: AppHandle, node: App, peer: &str, text: &str, re: Option<&str>, song: Option<&str>, urgent: Option<bool>) -> Result<(), String> {
+fn send(app: AppHandle, node: App, peer: &str, text: &str, re: Option<&str>, song: Option<&str>, urgent: Option<bool>, card: Option<bool>) -> Result<(), String> {
     let quote = match song {
         Some(s) => node.song_quote(peer, s),
         None => re.and_then(|uid| node.quote(peer, uid)),
     };
-    node.say(peer, text, quote, urgent.unwrap_or_default())?;
+    let uid = node.say(peer, text, quote, urgent.unwrap_or_default())?;
+    if card != Some(false) {
+        node.add_card(vec![(peer.into(), uid)], text);
+    }
     notice::replied(&app, peer);
     Ok(())
+}
+
+/// Kartu untuk link yang sedang ditulis, sebelum pesannya dikirim.
+#[tauri::command]
+async fn link_card(node: App<'_>, text: String) -> Result<Option<site::Card>, String> {
+    Ok(node.card_for(&text).await)
+}
+
+#[tauri::command]
+fn open_link(app: AppHandle, url: &str) -> Result<(), String> {
+    let url = site::full(url).ok_or("Link ini tidak bisa dibuka.")?;
+    app.opener().open_url(url.as_str(), None::<&str>).map_err(|e| format!("Link tidak bisa dibuka: {e}"))
 }
 
 #[tauri::command]
@@ -219,6 +239,33 @@ fn log_call(app: AppHandle, node: App, peer: String, out: bool, result: String, 
         notice::replied(&app, &peer);
     }
     node.log_call(&Call { peer, out, result, ts: now() - secs * 1000, secs, video })
+}
+
+fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    Menu::with_items(
+        app,
+        &[
+            &MenuItem::with_id(app, "open", t("Buka LAN Messenger"), true, None::<&str>)?,
+            &MenuItem::with_id(app, "quit", t("Keluar"), true, None::<&str>)?,
+        ],
+    )
+}
+
+#[tauri::command]
+fn language(node: App) -> &'static str {
+    bahasa::pick(&node.language())
+}
+
+#[tauri::command]
+fn set_language(app: AppHandle, node: App, to: &str) -> Result<(), String> {
+    node.set_language(to)?;
+    bahasa::apply(bahasa::pick(to));
+    if let Some(tray) = app.tray_by_id("tray") {
+        tray.set_menu(Some(tray_menu(&app).map_err(|e| e.to_string())?)).map_err(|e| e.to_string())?;
+    }
+    // Kotak notifikasi yang sedang tampil ikut berganti.
+    let _ = app.emit_to("notice", "notice", false);
+    Ok(())
 }
 
 #[tauri::command]
@@ -391,18 +438,13 @@ fn main() {
         live::watch_song(node.clone());
         startup::first_run(&node);
         let quiet = startup::quiet(&node);
+        bahasa::apply(bahasa::pick(&node.language()));
         app.manage(node);
         phone::start(app.handle()).map_err(|e| e as Box<dyn std::error::Error>)?;
         notice::start_reminder(app.handle().clone());
 
-        let menu = Menu::with_items(
-            app,
-            &[
-                &MenuItem::with_id(app, "open", "Buka LAN Messenger", true, None::<&str>)?,
-                &MenuItem::with_id(app, "quit", "Keluar", true, None::<&str>)?,
-            ],
-        )?;
-        TrayIconBuilder::new()
+        let menu = tray_menu(app.handle())?;
+        TrayIconBuilder::with_id("tray")
             .icon(app.default_window_icon().ok_or("ikon tidak ada")?.clone())
             .tooltip("LAN Messenger")
             .menu(&menu)
@@ -446,9 +488,9 @@ fn main() {
             std::thread::spawn(move || call_window::shrink(&app));
         }
     })
-    .invoke_handler(tauri::generate_handler![snapshot, messages, send, create_group, add_members, remove_member, leave_group, mark_read, set_name, add_ip, set_main_pc, signal, room_signal, calls, log_call, call_window::set_in_call, call_window::set_mini, call_window::set_look,
+    .invoke_handler(tauri::generate_handler![snapshot, messages, send, link_card, open_link, create_group, add_members, remove_member, leave_group, mark_read, set_name, add_ip, set_main_pc, signal, room_signal, calls, log_call, call_window::set_in_call, call_window::set_mini, call_window::set_look,
         screen::screens, screen::screen_thumb, screen::screen_frame,
-        set_notify, set_remind, set_search, notice::notices, notice::notice_open, notice::notice_close, notice::notice_expire, files, send_files,
+        language, set_language, set_notify, set_remind, set_search, notice::notices, notice::notice_open, notice::notice_close, notice::notice_expire, files, send_files,
         preview::draft_files, set_auto_media, typing, set_share_song,
         edit_message, react, delete_message, delete_chat, forward, search_messages, announce, announces, screen::screenshot,
         rename_group, mute_group, set_group_photo, photo_ready, save_photo, preview::save_paste,

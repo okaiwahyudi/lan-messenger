@@ -162,11 +162,16 @@ pub struct Me {
     pub name: String,
     pub pc: String,
     pub ip: String,
+    /// Port untuk menanyakan alamat balik ke lawan bicara. Lihat stun.rs.
+    pub udp: u16,
     /// ID PC yang panggilannya tersambung otomatis. Kosong berarti tidak ada.
     pub main_pc: String,
     pub folder: String,
     /// Notifikasi Windows: full, name, atau off.
     pub notify: String,
+    /// Pilihan pengguna (system, id, en), dan bahasa yang jadi dipakai (id, en).
+    pub language: String,
+    pub lang: &'static str,
     /// Menit sebelum aplikasi terbuka karena pesan belum dibalas. 0 berarti mati.
     pub remind: u64,
     pub search: bool,
@@ -207,6 +212,7 @@ pub struct Node {
     pub(crate) media: Media,
     pub(crate) budget: crate::preview::Budget,
     pub(crate) uploads: crate::own::Uploads,
+    pub(crate) sites: crate::site::Sites,
     pub(crate) live: Live,
     pub(crate) downloads: PathBuf,
     /// Tempat gambar yang ditempel ke chat.
@@ -285,6 +291,7 @@ impl Node {
             media: Media::new(dir.join("media")),
             budget: Default::default(),
             uploads: Default::default(),
+            sites: Default::default(),
             live: Default::default(),
             downloads,
             pastes: dir.join("tempel"),
@@ -494,6 +501,12 @@ impl Node {
                     continue;
                 }
             };
+            if let SocketAddr::V4(from) = from {
+                if let Some(reply) = crate::stun::answer(&buf[..n], from) {
+                    let _ = udp.send_to(&reply, from).await;
+                    continue;
+                }
+            }
             let Ok(b) = serde_json::from_slice::<Beacon>(&buf[..n]) else { continue };
             if b.app != "lan-messenger" || b.id == self.id || b.id.len() != 64 {
                 continue;
@@ -796,6 +809,7 @@ impl Node {
         self.resume_files(id);
         self.flush_groups(id);
         self.missing_photos(id);
+        self.missing_cards(id);
     }
 
     fn send_receipts(&self, id: &str) {
@@ -833,7 +847,7 @@ impl Node {
     fn new_message(&self, from: &str, text: String, urgent: bool) {
         let name = self.store.contact_name(from).ok().flatten().unwrap_or_default();
         let ping = self.on_ping(from, from, &text);
-        (self.notify)(Event::NewMessage { peer: from.into(), name, text: preview(&text).into(), urgent, remind: urgent || ping, ping });
+        (self.notify)(Event::NewMessage { peer: from.into(), name, text: preview(&text), urgent, remind: urgent || ping, ping });
     }
 
     pub fn notify_mode(&self) -> String {
@@ -876,6 +890,18 @@ impl Node {
         self.store.set("remind", &minutes.min(24 * 60).to_string()).map_err(|e| e.to_string())?;
         (self.notify)(Event::Changed);
         Ok(())
+    }
+
+    /// system, id, atau en.
+    pub fn language(&self) -> String {
+        self.store.get("language").ok().flatten().unwrap_or_else(|| "system".into())
+    }
+
+    pub fn set_language(&self, to: &str) -> Result<(), String> {
+        if !["system", "id", "en"].contains(&to) {
+            return Err("Pilihan bahasa tidak dikenal.".into());
+        }
+        self.store.set("language", to).map_err(|e| e.to_string())
     }
 
     pub fn set_notify_mode(&self, mode: &str) -> Result<(), String> {
@@ -951,7 +977,7 @@ impl Node {
         }
         let ip = local_ip();
         self.shown_ip.lock().unwrap().clone_from(&ip);
-        Ok(Snapshot { own: self.own_chat()?, me: Me { id: self.id.clone(), name: self.name(), pc: env("COMPUTERNAME"), ip, main_pc: self.main_pc(), folder: self.folder().to_string_lossy().into(), notify: self.notify_mode(), remind: self.remind(), search: self.search_on(), photo: self.photo(), auto_media: self.auto_media(), share_song: self.share_song(), song: self.song() }, people, groups })
+        Ok(Snapshot { own: self.own_chat()?, me: Me { id: self.id.clone(), name: self.name(), pc: env("COMPUTERNAME"), ip, udp: udp_port(), main_pc: self.main_pc(), folder: self.folder().to_string_lossy().into(), notify: self.notify_mode(), language: self.language(), lang: crate::bahasa::pick(&self.language()), remind: self.remind(), search: self.search_on(), photo: self.photo(), auto_media: self.auto_media(), share_song: self.share_song(), song: self.song() }, people, groups })
     }
 
     #[cfg(test)]
@@ -999,15 +1025,16 @@ impl Node {
 
     /// `re`: uid pesan yang dibalas.
     pub fn reply(&self, peer: &str, text: &str, re: Option<&str>) -> Result<(), String> {
-        self.say(peer, text, re.and_then(|uid| self.quote(peer, uid)), false)
+        self.say(peer, text, re.and_then(|uid| self.quote(peer, uid)), false).map(drop)
     }
 
-    pub fn say(&self, peer: &str, text: &str, re: Option<Quote>, urgent: bool) -> Result<(), String> {
+    /// Jawabannya uid pesan yang baru.
+    pub fn say(&self, peer: &str, text: &str, re: Option<Quote>, urgent: bool) -> Result<String, String> {
         self.say_from(peer, text, re, urgent, None)
     }
 
     /// `phone`: nama HP yang menulisnya. Hanya dicatat di chat diri sendiri; bagi orang lain sama saja.
-    pub(crate) fn say_from(&self, peer: &str, text: &str, re: Option<Quote>, urgent: bool, phone: Option<&str>) -> Result<(), String> {
+    pub(crate) fn say_from(&self, peer: &str, text: &str, re: Option<Quote>, urgent: bool, phone: Option<&str>) -> Result<String, String> {
         let text = text.trim();
         if text.is_empty() || text.chars().count() > MAX_TEXT {
             return Err(format!("Pesan harus 1 sampai {MAX_TEXT} karakter."));
@@ -1026,9 +1053,9 @@ impl Node {
         let mut m = Message::new(uuid::Uuid::new_v4().to_string(), true, text.into(), now(), "wait");
         (m.re, m.urgent) = (re, urgent);
         self.store.add_message(peer, &m).map_err(|e| e.to_string())?;
-        self.post(peer, Wire::Msg { uid: m.uid, text: m.text, ts: m.ts, re: m.re, urgent });
+        self.post(peer, Wire::Msg { uid: m.uid.clone(), text: m.text, ts: m.ts, re: m.re, urgent });
         (self.notify)(Event::Changed);
-        Ok(())
+        Ok(m.uid)
     }
 
     pub fn mark_read(&self, peer: &str) -> Result<(), String> {

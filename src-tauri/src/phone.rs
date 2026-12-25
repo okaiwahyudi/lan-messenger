@@ -190,6 +190,8 @@ fn page(path: &str) -> Option<Reply> {
         "/" => ("text/html; charset=utf-8", include_bytes!("../../hp/index.html")),
         "/hp.css" => ("text/css; charset=utf-8", include_bytes!("../../hp/hp.css")),
         "/hp.js" => ("text/javascript; charset=utf-8", include_bytes!("../../hp/hp.js")),
+        "/en.js" => ("text/javascript; charset=utf-8", include_bytes!("../../ui/en.js")),
+        "/bahasa.js" => ("text/javascript; charset=utf-8", include_bytes!("../../ui/bahasa.js")),
         "/sandi.js" => ("text/javascript; charset=utf-8", include_bytes!("../../hp/sandi.js")),
         "/ikon.png" => ("image/png", include_bytes!("../../hp/ikon.png")),
         _ => return None,
@@ -592,8 +594,21 @@ impl Phones {
                 node.typing(chat, want["on"] == true);
                 Ok(empty(()))
             }
-            "send" if own => self.once(text("no"), || node.say_from(chat, text("text"), quote(), false, Some(&self.name_of(id)))).map(empty),
-            "send" => self.once(text("no"), || node.say(chat, text("text"), quote(), false).map(|_| (self.on_use)(chat, true))).map(empty),
+            "send" => self.once(text("no"), || {
+                let uid = node.say_from(chat, text("text"), quote(), false, Some(&self.name_of(id)))?;
+                if want["card"] != false {
+                    node.add_card(vec![(chat.into(), uid)], text("text"));
+                }
+                if !own {
+                    (self.on_use)(chat, true);
+                }
+                Ok(())
+            }).map(empty),
+            // Kartu untuk link yang sedang ditulis di HP. PC ini yang membuka situsnya.
+            "card" => {
+                let card = tauri::async_runtime::block_on(node.card_for(text("text")));
+                Ok((serde_json::to_value(card).map_err(|e| e.to_string())?, vec![]))
+            }
             "edit" => self.once(text("no"), || node.edit_message(chat, text("uid"), text("text"))).map(empty),
             "react" => self.once(text("no"), || node.react(chat, text("uid"), text("emoji"))).map(empty),
             "delete" => self.once(text("no"), || node.delete_message(chat, text("uid"), want["all"] == true)).map(empty),

@@ -34,10 +34,10 @@ function foundHtml(q) {
   const rows = found.list.map(({ peer, message: m }) => {
     const p = chatWith(peer);
     return p && `<button class="chat-item" data-act="openFound" data-id="${esc(`${peer}/${m.uid}`)}">${avatar(p)}
-      <span class="chat-text"><strong>${esc(p.name)}</strong><small>${m.me ? 'Anda: ' : ''}${markHtml(m.text, q)}</small></span>
+      <span class="chat-text"><strong>${esc(p.name)}</strong><small>${m.me ? `${tr('Anda:')} ` : ''}${markHtml(m.text, q)}</small></span>
       <span class="chat-side"><time>${when(m.ts)}</time></span></button>`;
   }).filter(Boolean);
-  return rows.length ? `<h3 class="found-head">Isi chat</h3>${rows.join('')}` : '';
+  return rows.length ? `<h3 class="found-head">${tr('Isi chat')}</h3>${rows.join('')}` : '';
 }
 
 // Membuka percakapan sampai pesan itu termuat, walau sudah lama.
@@ -61,22 +61,22 @@ function flash(uid, behavior = 'smooth') {
 /* ---------- Pengumuman ---------- */
 const sentHtml = (a) => {
   const read = a.to.filter(([, s]) => s === 'read').length;
-  const label = { wait: 'Menunggu online', sent: 'Terkirim', read: 'Dibaca' };
-  return `<details><summary><strong>${esc(a.text)}</strong><small>${day(a.ts)}, ${hour(a.ts)} · Dibaca ${read} dari ${a.to.length}</small></summary>
-    <ul>${a.to.map(([id, s]) => `<li><span class="grow">${esc(person(id)?.name ?? 'Tidak dikenal')}</span><small class="${s === 'read' ? 'read' : ''}">${label[s]}</small></li>`).join('')}</ul></details>`;
+  const label = { wait: tr('Menunggu online'), sent: tr('Terkirim'), read: tr('Dibaca') };
+  return `<details><summary><strong>${esc(a.text)}</strong><small>${day(a.ts)}, ${hour(a.ts)} · ${tr('Dibaca {} dari {}', read, a.to.length)}</small></summary>
+    <ul>${a.to.map(([id, s]) => `<li><span class="grow">${esc(person(id)?.name ?? tr('Tidak dikenal'))}</span><small class="${s === 'read' ? 'read' : ''}">${label[s]}</small></li>`).join('')}</ul></details>`;
 };
 const FIND_ACTIONS = {
   openFound: (id) => { const [peer, uid] = id.split('/'); return openAt(peer, uid); },
   announce: async () => {
-    if (!state.people.length) return toast('Belum ada orang lain. Buka aplikasi ini di PC lain dulu.');
+    if (!state.people.length) return toast(tr('Belum ada orang lain. Buka aplikasi ini di PC lain dulu.'));
     const old = await invoke('announces');
-    openDialog(`<form id="announce-form"><h2>Kirim pengumuman</h2>
-      <div class="field"><label for="announce-text">Masuk ke chat setiap orang, dan terlihat siapa yang sudah membaca</label>
-        <textarea id="announce-text" rows="3" maxlength="3900" required autofocus placeholder="Contoh: Besok kantor libur"></textarea></div>
-      <label class="check"><input type="checkbox" id="announce-urgent"> Tandai penting<small>Notifikasinya besar dan tetap tampil sampai ditutup</small></label>
-      <strong>Dikirim ke</strong><div class="picks short">${pickHtml(state.people, true)}</div>
-      <div class="ends"><button class="btn quiet" type="button" data-act="closeDialog">Batal</button><button class="btn">Kirim pengumuman</button></div></form>
-      ${old.length ? `<h3>Pengumuman sebelumnya</h3><div class="sent-list">${old.map(sentHtml).join('')}</div>` : ''}`);
+    openDialog(`<form id="announce-form"><h2>${tr('Kirim pengumuman')}</h2>
+      <div class="field"><label for="announce-text">${tr('Masuk ke chat setiap orang, dan terlihat siapa yang sudah membaca')}</label>
+        <textarea id="announce-text" rows="3" maxlength="3900" required autofocus placeholder="${tr('Contoh: Besok kantor libur')}"></textarea></div>
+      <label class="check"><input type="checkbox" id="announce-urgent"> ${tr('Tandai penting')}<small>${tr('Notifikasinya besar dan tetap tampil sampai ditutup')}</small></label>
+      <strong>${tr('Dikirim ke')}</strong><div class="picks short">${pickHtml(state.people, true)}</div>
+      <div class="ends"><button class="btn quiet" type="button" data-act="closeDialog">${tr('Batal')}</button><button class="btn">${tr('Kirim pengumuman')}</button></div></form>
+      ${old.length ? `<h3>${tr('Pengumuman sebelumnya')}</h3><div class="sent-list">${old.map(sentHtml).join('')}</div>` : ''}`);
   },
 };
 const FIND_FORMS = {
@@ -84,6 +84,6 @@ const FIND_FORMS = {
     const to = picked();
     await invoke('announce', { to, text: $('#announce-text').value, urgent: $('#announce-urgent').checked });
     closeDialog();
-    toast(`Pengumuman dikirim ke ${to.length} orang`);
+    toast(tr('Pengumuman dikirim ke {} orang', to.length));
   }),
 };

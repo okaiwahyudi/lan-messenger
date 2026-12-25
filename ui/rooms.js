@@ -1,5 +1,5 @@
 // Telepon dan video call grup. Tiap peserta menyambung langsung ke peserta lain; tidak ada PC yang menjadi pusat.
-// Memakai call, begin, connected, finish, setMic, setVideo, renderCall dari call.js dan group, memberName dari groups.js.
+// Memakai call, begin, turnOn, newConnection, connected, finish, setMic, setVideo, renderCall dari call.js dan group, memberName dari groups.js.
 
 const MAX_ROOM = 8;
 const HERE_EVERY = 4000;
@@ -31,7 +31,7 @@ function roomTell(c, kind) {
 async function startRoom(id, wantVideo = false) {
   if (call) return;
   const there = roomOf(id);
-  if (there.size >= MAX_ROOM) return toast(`Telepon grup sudah penuh, paling banyak ${MAX_ROOM} orang`);
+  if (there.size >= MAX_ROOM) return toast(tr('Telepon grup sudah penuh, paling banyak {} orang', MAX_ROOM));
   const join = there.size > 0;
   const c = newRoom(id, { out: !join, sent: true, phase: join ? 'connecting' : 'ringing',
     wantVideo: wantVideo || [...there.values()].some((i) => i.wantVideo) });
@@ -41,26 +41,24 @@ async function startRoom(id, wantVideo = false) {
 
 async function enterRoom(c, withCamera) {
   try {
-    // Tanpa mikrofon pun tetap bisa ikut mendengarkan.
-    if (wants('micStart')) await setMic(c, true).catch(toast);
-    if (withCamera && wants('camStart') && call === c) await setVideo(c, 'camera').catch(toast);
-    if (call !== c) return;
     c.joined = true;
     c.rung = await tellHere(c, c.phase === 'ringing' ? 'ring' : 'here');
     if (call !== c) return;
-    if (!c.rung) return finish(c, 'missed', 'Belum ada anggota grup yang online');
+    if (!c.rung) return finish(c, 'missed', tr('Belum ada anggota grup yang online'));
     c.beat = setInterval(() => tellHere(c).catch(() => {}), HERE_EVERY);
     if (c.phase === 'ringing') {
       c.stopSound = repeat([[425, 0, 1]], 4000);
-      c.limit = setTimeout(() => finish(c, 'missed', 'Tidak dijawab', true), RING_LIMIT);
+      c.limit = setTimeout(() => finish(c, 'missed', tr('Tidak dijawab'), true), RING_LIMIT);
     } else if (c.phase === 'connecting') {
-      c.limit = setTimeout(() => finish(c, 'missed', 'Tidak bisa tersambung ke telepon grup', true), ROOM_JOIN_LIMIT);
+      c.limit = setTimeout(() => finish(c, 'missed', tr('Tidak bisa tersambung ke telepon grup'), true), ROOM_JOIN_LIMIT);
     }
     for (const who of roomOf(c.room).keys()) meet(c, who);
     renderCall();
   } catch (e) {
-    finish(c, 'cancelled', e.message || e, true);
+    return finish(c, 'cancelled', e.message || e, true);
   }
+  // Tanpa mikrofon pun tetap bisa ikut mendengarkan.
+  await turnOn(c, withCamera);
 }
 
 /* ---------- Sinyal ---------- */
@@ -70,8 +68,8 @@ async function onRoom({ group: id, from, kind, data, muted }) {
   if (kind === 'decline') {
     if (c?.phase !== 'ringing') return;
     c.declined.add(from);
-    toast(`${memberName(group(id), from)} menolak`);
-    if (c.declined.size >= c.rung) finish(c, 'rejected', 'Semua anggota menolak', true);
+    toast(tr('{} menolak', memberName(group(id), from)));
+    if (c.declined.size >= c.rung) finish(c, 'rejected', tr('Semua anggota menolak'), true);
     return;
   }
   const info = JSON.parse(data);
@@ -99,7 +97,7 @@ async function onRoom({ group: id, from, kind, data, muted }) {
 }
 
 function ringRoom(id, from, wantVideo) {
-  if (call) return toast(`${memberName(group(id), from)} memulai telepon grup di ${group(id).name}`);
+  if (call) return toast(tr('{} memulai telepon grup di {}', memberName(group(id), from), group(id).name));
   // Auto answer sengaja tidak berlaku: telepon grup selalu berdering biasa.
   const c = newRoom(id, { out: false, wantVideo, phase: 'incoming', caller: from });
   begin(c);
@@ -116,8 +114,8 @@ function goneFrom(id, who) {
     dropPeer(c, who);
     if (!rooms.has(id)) {
       if (c.phase === 'incoming') finish(c, 'missed');
-      else if (c.phase === 'active') finish(c, 'done', 'Telepon grup berakhir', true);
-      else if (c.phase === 'connecting') finish(c, 'missed', 'Telepon grup berakhir', true);
+      else if (c.phase === 'active') finish(c, 'done', tr('Telepon grup berakhir'), true);
+      else if (c.phase === 'connecting') finish(c, 'missed', tr('Telepon grup berakhir'), true);
     }
     renderCall();
   }
@@ -130,7 +128,7 @@ setInterval(() => {
 // Dipanggil saat daftar kontak dan grup berubah.
 function checkRoom(c) {
   const g = group(c.room);
-  if (g?.state !== 'in') return finish(c, c.phase === 'active' ? 'done' : 'missed', 'Anda bukan anggota grup ini lagi', true);
+  if (g?.state !== 'in') return finish(c, c.phase === 'active' ? 'done' : 'missed', tr('Anda bukan anggota grup ini lagi'), true);
   for (const who of c.peers.keys()) if (!g.members.some((m) => m.id === who)) goneFrom(c.room, who);
 }
 
@@ -148,7 +146,7 @@ function meet(c, who) {
     clearTimeout(c.limit);
     c.stopSound?.();
     c.phase = 'connecting';
-    c.limit = setTimeout(() => finish(c, 'missed', 'Tidak bisa tersambung ke telepon grup', true), ROOM_JOIN_LIMIT);
+    c.limit = setTimeout(() => finish(c, 'missed', tr('Tidak bisa tersambung ke telepon grup'), true), ROOM_JOIN_LIMIT);
   }
   if (state.me.id < who) offerTo(c, who, p).catch(toast);
 }
@@ -165,7 +163,7 @@ function roomPeer(c, who, p) {
   p.pc?.close();
   p.on = false;
   p.view = null;
-  const pc = new RTCPeerConnection({ iceServers: [] });
+  const pc = newConnection(who);
   p.pc = pc;
   p.player ??= new Audio();
   if (localStorage.speaker) p.player.setSinkId(localStorage.speaker).catch(() => {});
@@ -175,7 +173,7 @@ function roomPeer(c, who, p) {
       return renderCall();
     }
     p.player.srcObject = new MediaStream([e.track]);
-    p.player.play().catch((err) => call === c && toast(`Suara tidak bisa diputar: ${err.message}`));
+    p.player.play().catch((err) => call === c && toast(tr('Suara tidak bisa diputar: {}', err.message)));
   };
   pc.onconnectionstatechange = () => {
     if (call !== c || c.peers.get(who) !== p || p.pc !== pc) return;
@@ -239,10 +237,10 @@ function drawTiles(c) {
   const g = group(c.room);
   const list = [...c.peers].map(([id, p]) => {
     const i = roomOf(c.room).get(id) ?? { mic: true, video: 'off' };
-    return { id, name: g ? memberName(g, id) : 'Tidak dikenal', photo: person(id)?.photo, on: p.on, mic: i.mic, video: i.video, view: p.view };
+    return { id, name: g ? memberName(g, id) : tr('Tidak dikenal'), photo: person(id)?.photo, on: p.on, mic: i.mic, video: i.video, view: p.view };
   });
   const big = list.find((t) => t.id === c.focus) ?? list.find((t) => t.video === 'screen');
-  list.push({ id: state.me.id, me: true, name: 'Anda', photo: state.me.photo, on: true, mic: c.mic, video: c.video, view: $('#self-video').srcObject });
+  list.push({ id: state.me.id, me: true, name: tr('Anda'), photo: state.me.photo, on: true, mic: c.mic, video: c.video, view: $('#self-video').srcObject });
   for (const [id, el] of tiles) if (!list.some((t) => t.id === id)) { el.remove(); tiles.delete(id); }
   for (const t of list) {
     let el = tiles.get(t.id);
@@ -259,7 +257,7 @@ function drawTiles(c) {
     // srcObject yang sama tidak dipasang ulang: videonya akan mulai dari hitam.
     if (video.srcObject !== (seen ? t.view : null)) video.srcObject = seen ? t.view : null;
     put(el.querySelector('.tile-face'), seen ? '' : avatar({ id: t.id, name: t.me ? state.me.name : t.name, photo: t.photo }));
-    put(el.querySelector('.tile-name'), `${t.mic ? '' : icon('micOff')}${esc(t.video === 'screen' ? `Layar ${t.name}` : t.name)}${t.on ? '' : ' · menyambungkan'}`);
+    put(el.querySelector('.tile-name'), `${t.mic ? '' : icon('micOff')}${esc(t.video === 'screen' ? (t.me ? tr('Layar Anda') : tr('Layar {}', t.name)) : t.name)}${t.on ? '' : ` · ${tr('menyambungkan')}`}`);
     if (!el.parentNode) box.append(el);
   }
   box.append(tiles.get(state.me.id));
@@ -268,17 +266,17 @@ function drawTiles(c) {
   box.style.setProperty('--cols', big ? Math.max(1, list.length - 1) : Math.ceil(Math.sqrt(count)));
 }
 
-const roomStatus = (c) => (mini ? clock(c.seconds) : `${clock(c.seconds)} · ${c.peers.size + 1} orang`);
+const roomStatus = (c) => (mini ? clock(c.seconds) : `${clock(c.seconds)} · ${tr('{} orang', c.peers.size + 1)}`);
 
 // Tombol di kepala chat grup dan di riwayat panggilan.
 const roomElsewhere = (g) => (call?.room === g.id ? 0 : roomOf(g.id).size);
 function roomBtns(g) {
   if (g.state !== 'in') return '';
-  if (roomElsewhere(g)) return `<button class="btn join" data-act="joinRoom" data-id="${esc(g.id)}">Gabung</button>`;
+  if (roomElsewhere(g)) return `<button class="btn join" data-act="joinRoom" data-id="${esc(g.id)}">${tr('Gabung')}</button>`;
   const off = !g.members.some((m) => m.id !== state.me.id && isOnline(m.id));
-  return iconBtn('groupCall', g.id, 'phone', 'Telepon grup', off) + iconBtn('groupVideo', g.id, 'video', 'Video call grup', off);
+  return iconBtn('groupCall', g.id, 'phone', tr('Telepon grup'), off) + iconBtn('groupVideo', g.id, 'video', tr('Video call grup'), off);
 }
-const roomHtml = (g) => (g.members && roomElsewhere(g) ? `<small class="on-air">Telepon grup berlangsung, ${roomElsewhere(g)} orang</small>` : '');
+const roomHtml = (g) => (g.members && roomElsewhere(g) ? `<small class="on-air">${tr('Telepon grup berlangsung, {} orang', roomElsewhere(g))}</small>` : '');
 function showRooms() {
   if (state.page === 'chat') updateChat();
 }

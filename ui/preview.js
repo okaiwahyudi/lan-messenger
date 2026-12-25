@@ -5,7 +5,7 @@ const mediaKind = (name) => (/\.(jpe?g|jfif|png|gif|webp|bmp)$/i.test(name) ? 'i
 const AUTO_MAX = 25 * 1024 * 1024; // sama dengan preview.rs
 const lookAt = (path) => `http://lihat.localhost/${path}`;
 // Isi pesan terakhir untuk daftar chat.
-const lastText = (m) => (m.gone ? 'Pesan dihapus' : m.file && isVoice(m.text) ? 'Pesan suara' : m.file ? { image: 'Foto', video: 'Video' }[mediaKind(m.text)] ?? m.text : preview(m.text));
+const lastText = (m) => (m.gone ? tr('Pesan dihapus') : m.file && isVoice(m.text) ? tr('Pesan suara') : m.file ? { image: tr('Foto'), video: 'Video' }[mediaKind(m.text)] ?? m.text : preview(m.text));
 
 // Yang tidak bisa ditampilkan (dipindahkan, atau formatnya tidak dikenal) kembali menjadi kartu file.
 const broken = new Set();
@@ -27,8 +27,8 @@ function fileMessageHtml(f, m, name = '') {
   const live = ['offer', 'active', 'paused'].includes(f.state);
   const done = progress[fileKey(f.peer, f.uid, f.me)] ?? 0;
   const moving = f.state === 'active' ? ` <span data-percent="${f.uid}/${f.me}">${percent(done, f.size)}%</span>` : '';
-  const status = !f.me ? '' : tally || ` · ${f.state === 'done' ? '✓ Terkirim' : fileText(f, person(f.peer)?.online)}${moving}`;
-  const stop = f.me && live ? ` · <button class="link" data-act="fileCancel" data-id="${key}">Batalkan</button>` : '';
+  const status = !f.me ? '' : tally || ` · ${f.state === 'done' ? tr('✓ Terkirim') : fileText(f, person(f.peer)?.online)}${moving}`;
+  const stop = f.me && live ? ` · <button class="link" data-act="fileCancel" data-id="${key}">${tr('Batalkan')}</button>` : '';
   return isVoice(f.name) ? shell('voice-msg', voiceHtml(f), status + stop) : shell('media', shotHtml(f), status + stop);
 }
 
@@ -36,7 +36,7 @@ function shotHtml(f) {
   const key = esc(fileKey(f.peer, f.uid, f.me));
   const src = lookAt(`f/${key}`);
   const video = mediaKind(f.name) === 'video';
-  return `<button class="shot" data-act="view" data-id="${key}" aria-label="${video ? 'Putar video' : 'Lihat gambar'} ${esc(f.name)}">
+  return `<button class="shot" data-act="view" data-id="${key}" aria-label="${video ? tr('Putar video') : tr('Lihat gambar')} ${esc(f.name)}">
       ${video ? `<video src="${src}#t=0.1" preload="metadata" muted playsinline></video><span class="play">${icon('play')}</span><span class="long" hidden></span>` : `<img src="${src}" alt="${esc(f.name)}" decoding="async">`}</button>`;
 }
 
@@ -71,7 +71,7 @@ const viewer = document.getElementById('viewer');
 const showViewer = (html) => { viewer.innerHTML = html; if (!viewer.open) viewer.showModal(); };
 // Isinya dibuang supaya video berhenti.
 viewer.addEventListener('close', () => { viewer.innerHTML = ''; outbox = null; });
-const closeBtn = () => `<button class="icon-btn" type="button" data-act="closeView" aria-label="Tutup" title="Tutup">${icon('cross')}</button>`;
+const closeBtn = () => `<button class="icon-btn" type="button" data-act="closeView" aria-label="${tr('Tutup')}" title="${tr('Tutup')}">${icon('cross')}</button>`;
 
 function view(key) {
   const { peer, uid, me } = fromKey(key);
@@ -79,8 +79,8 @@ function view(key) {
   if (!m) return;
   const src = lookAt(`f/${esc(key)}`);
   const btn = (act, label) => `<button class="btn quiet" data-act="${act}" data-id="${esc(key)}">${label}</button>`;
-  showViewer(`<header><div class="grow"><strong>${esc(me ? 'Anda' : nameIn(peer, m.sender || peer))}</strong><small>${esc(m.text)} · ${day(m.ts)}, ${hour(m.ts)}</small></div>
-      ${me ? '' : btn('fileOpen', 'Buka di aplikasi lain') + btn('fileFolder', 'Lihat di folder')}${closeBtn()}</header>
+  showViewer(`<header><div class="grow"><strong>${esc(me ? tr('Anda') : nameIn(peer, m.sender || peer))}</strong><small>${esc(m.text)} · ${day(m.ts)}, ${hour(m.ts)}</small></div>
+      ${me ? '' : btn('fileOpen', tr('Buka di aplikasi lain')) + btn('fileFolder', tr('Lihat di folder'))}${closeBtn()}</header>
     <main>${mediaKind(m.text) === 'video' ? `<video src="${src}" controls autoplay></video>` : `<img src="${src}" alt="${esc(m.text)}">`}</main>`);
 }
 
@@ -96,9 +96,9 @@ function drawDrafts() {
   const { peer, list } = outbox;
   const pic = (f) => (f.src ? (mediaKind(f.name) === 'video' ? `<video src="${lookAt(f.src)}" ${list.length > 1 ? 'preload="metadata" muted' : 'controls'}></video>` : `<img src="${lookAt(f.src)}" alt="${esc(f.name)}">`)
     : `<span class="file-icon">${icon('file')}</span>`);
-  showViewer(`<header><div class="grow"><strong>Kirim ke ${esc(chatWith(peer)?.name ?? 'Tidak dikenal')}</strong><small>${list.length > 1 ? `${list.length} file` : `${esc(list[0].name)} · ${size(list[0].size)}`}</small></div>${closeBtn()}</header>
-    <main class="${list.length > 1 ? 'many' : ''}">${list.map((f, i) => `<figure>${pic(f)}${list.length > 1 ? `<figcaption>${esc(f.name)}</figcaption><button class="drop" type="button" data-act="dropDraft" data-id="${i}" aria-label="Jangan kirim ${esc(f.name)}" title="Jangan kirim">×</button>` : ''}</figure>`).join('')}</main>
-    <form id="draft-form"><input id="caption" maxlength="4000" autocomplete="off" placeholder="Tambah keterangan" aria-label="Keterangan"><button class="btn">Kirim</button></form>`);
+  showViewer(`<header><div class="grow"><strong>${tr('Kirim ke {}', esc(chatWith(peer)?.name ?? tr('Tidak dikenal')))}</strong><small>${list.length > 1 ? tr('{} file', list.length) : `${esc(list[0].name)} · ${size(list[0].size)}`}</small></div>${closeBtn()}</header>
+    <main class="${list.length > 1 ? 'many' : ''}">${list.map((f, i) => `<figure>${pic(f)}${list.length > 1 ? `<figcaption>${esc(f.name)}</figcaption><button class="drop" type="button" data-act="dropDraft" data-id="${i}" aria-label="${tr('Jangan kirim {}', esc(f.name))}" title="${tr('Jangan kirim')}">×</button>` : ''}</figure>`).join('')}</main>
+    <form id="draft-form"><input id="caption" maxlength="4000" autocomplete="off" placeholder="${tr('Tambah keterangan')}" aria-label="${tr('Keterangan')}"><button class="btn">${tr('Kirim')}</button></form>`);
   $('#caption').focus();
 }
 
@@ -106,7 +106,7 @@ function drawDrafts() {
 const PASTE_MAX = 50 * 1024 * 1024;
 const stamp = () => new Date().toLocaleString('sv-SE').replaceAll(':', '.'); // 2026-12-23 10.15.30
 async function pasteFiles(peer, files) {
-  if (files.some((f) => f.size > PASTE_MAX)) return toast('Terlalu besar untuk ditempel. Seret filenya ke chat, atau pakai ikon klip.');
+  if (files.some((f) => f.size > PASTE_MAX)) return toast(tr('Terlalu besar untuk ditempel. Seret filenya ke chat, atau pakai ikon klip.'));
   const paths = [];
   for (const f of files) {
     // Screenshot dan gambar dari browser selalu bernama image.png.
@@ -121,7 +121,7 @@ document.addEventListener('paste', (e) => {
   if (!files.length || e.clipboardData.getData('text/plain').trim() || viewer.open || $('#dialog').open) return;
   if (e.target.matches?.('input') && e.target.id !== 'text') return;
   e.preventDefault();
-  if (state.page !== 'chat' || !state.chat || $('#composer').hidden) return toast('Buka percakapan dulu, lalu tempel gambarnya di sana.');
+  if (state.page !== 'chat' || !state.chat || $('#composer').hidden) return toast(tr('Buka percakapan dulu, lalu tempel gambarnya di sana.'));
   pasteFiles(state.chat, files).catch(toast);
 });
 
@@ -133,9 +133,9 @@ const PREVIEW_ACTIONS = {
     const img = $(`#messages img[data-photo="${hash}"]`);
     if (!m || !img) return;
     if (!img.src) return fillPhoto(img, true);
-    showViewer(`<header><div class="grow"><strong>${esc(m.me ? 'Anda' : nameIn(state.chat, m.sender || state.chat))}</strong><small>${esc(chatWith(state.chat).name)} · ${day(m.ts)}, ${hour(m.ts)}</small></div>
-        <button class="btn quiet" data-act="savePhoto" data-id="${hash}">Simpan ke folder</button>${closeBtn()}</header>
-      <main><img src="${lookAt(`m/${hash}`)}" alt="Foto"></main>`);
+    showViewer(`<header><div class="grow"><strong>${esc(m.me ? tr('Anda') : nameIn(state.chat, m.sender || state.chat))}</strong><small>${esc(chatWith(state.chat).name)} · ${day(m.ts)}, ${hour(m.ts)}</small></div>
+        <button class="btn quiet" data-act="savePhoto" data-id="${hash}">${tr('Simpan ke folder')}</button>${closeBtn()}</header>
+      <main><img src="${lookAt(`m/${hash}`)}" alt="${tr('Foto')}"></main>`);
   },
   savePhoto: (hash) => invoke('save_photo', { hash, name: `Foto ${stamp()}` }),
   dropDraft: (i) => {

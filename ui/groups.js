@@ -2,35 +2,35 @@
 
 const group = (id) => state.groups.find((g) => g.id === id);
 const memberName = (g, id) =>
-  id === state.me.id ? 'Anda' : person(id)?.name ?? g.members.find((m) => m.id === id)?.name ?? 'Tidak dikenal';
+  id === state.me.id ? tr('Anda') : person(id)?.name ?? g.members.find((m) => m.id === id)?.name ?? tr('Tidak dikenal');
 const isOnline = (id) => id === state.me.id || !!person(id)?.online;
 
 function groupLast(g) {
   if (!g.last) return '';
-  if (g.last.status === 'note') return g.last.text;
-  return `${g.last.me ? 'Anda' : memberName(g, g.last.sender)}: ${lastText(g.last)}`;
+  if (g.last.status === 'note') return trPc(g.last.text);
+  return `${g.last.me ? tr('Anda') : memberName(g, g.last.sender)}: ${lastText(g.last)}`;
 }
 
 function groupStatus({ got, read, total }) {
-  if (!total) return '✓ Tersimpan';
-  if (read) return `✓✓ Dibaca ${read} dari ${total}`;
-  return got ? `✓ Terkirim ke ${got} dari ${total}` : 'Menunggu online';
+  if (!total) return tr('✓ Tersimpan');
+  if (read) return tr('✓✓ Dibaca {} dari {}', read, total);
+  return got ? tr('✓ Terkirim ke {} dari {}', got, total) : tr('Menunggu online');
 }
 
 // Isi satu pesan grup. `prev`: pesan sebelumnya, supaya nama tidak diulang untuk pesan beruntun.
 function groupMessageHtml(g, m, prev) {
-  if (m.status === 'note') return `<p class="day">${esc(m.text)}</p>`;
+  if (m.status === 'note') return `<p class="day">${esc(trPc(m.text))}</p>`;
   const named = !m.me && prev?.sender !== m.sender;
   const name = named ? `<strong class="from from${parseInt(m.sender.slice(0, 4), 16) % 6}">${esc(memberName(g, m.sender))}</strong>` : '';
   if (m.file) return fileMessageHtml({ peer: g.id, uid: m.uid, me: m.me, name: m.text, from: m.sender, ...m.file }, m, name);
   return `<div class="msg ${m.me ? 'mine' : ''} ${photoOf(m.text) ? 'media' : ''}" data-uid="${esc(m.uid)}">${toolsHtml(m)}
-    ${name}${urgentHtml(m)}${quoteHtml(m)}${m.gone ? GONE : textHtml(m, m.sender)}
-    <small class="meta">${hour(m.ts)}${m.edited ? ' · diedit' : ''}${m.me && !m.gone ? ` · ${groupStatus(m.tally)}` : ''}${keepHtml(m)}</small>${reactsHtml(m)}</div>`;
+    ${name}${urgentHtml(m)}${quoteHtml(m)}${m.gone ? goneHtml() : textHtml(m, m.sender)}
+    <small class="meta">${hour(m.ts)}${m.edited ? ` · ${tr('diedit')}` : ''}${m.me && !m.gone ? ` · ${groupStatus(m.tally)}` : ''}${keepHtml(m)}</small>${reactsHtml(m)}</div>`;
 }
 
 function groupHeadHtml(g) {
-  const about = g.state === 'in' ? `${g.members.length} anggota · ${g.members.filter((m) => isOnline(m.id)).length} online` : 'Anda bukan anggota lagi';
-  return `${avatar(g)}<div class="grow"><h2>${esc(g.name)}</h2>${typingHtml(g) || roomHtml(g) || `<small>${about}${g.muted ? ' · dibisukan' : ''}</small>`}</div>${roomBtns(g)}${iconBtn('groupInfo', g.id, 'info', 'Info grup')}${iconBtn('askDeleteChat', g.id, 'trash', 'Hapus chat')}`;
+  const about = g.state === 'in' ? `${tr('{} anggota', g.members.length)} · ${tr('{} online', g.members.filter((m) => isOnline(m.id)).length)}` : tr('Anda bukan anggota lagi');
+  return `${avatar(g)}<div class="grow"><h2>${esc(g.name)}</h2>${typingHtml(g) || roomHtml(g) || `<small>${about}${g.muted ? ` · ${tr('dibisukan')}` : ''}</small>`}</div>${roomBtns(g)}${iconBtn('groupInfo', g.id, 'info', tr('Info grup'))}${iconBtn('askDeleteChat', g.id, 'trash', tr('Hapus chat'))}`;
 }
 
 /* ---------- Kotak dialog ---------- */
@@ -43,7 +43,7 @@ function openDialog(html) {
 const closeDialog = () => $('#dialog').close();
 
 const pickHtml = (people, on = false) => people.map((p) => `<label class="pick">${avatar(p)}
-    <span class="grow"><strong>${esc(p.name)}</strong><small>${isOwn(p.id) ? 'Catatan untuk diri sendiri' : p.members ? `Grup, ${p.members.length} anggota` : esc(p.pc)}</small></span>
+    <span class="grow"><strong>${esc(p.name)}</strong><small>${isOwn(p.id) ? tr('Catatan untuk diri sendiri') : p.members ? tr('Grup, {} anggota', p.members.length) : esc(p.pc)}</small></span>
     <input type="checkbox" value="${esc(p.id)}" ${on ? 'checked' : ''}></label>`).join('');
 const picked = () => [...document.querySelectorAll('#dialog .pick input:checked')].map((i) => i.value);
 
@@ -52,18 +52,18 @@ function groupInfoHtml(g) {
   const boss = inside && g.owner === state.me.id;
   const list = g.members.map(({ id }) => `<li class="pick">${avatar({ id, name: id === state.me.id ? state.me.name : memberName(g, id), online: isOnline(id), photo: id === state.me.id ? state.me.photo : person(id)?.photo })}
       <span class="grow"><strong>${esc(memberName(g, id))}</strong></span>
-      ${id === g.owner ? '<span class="tag">Pengelola</span>' : boss ? `<button class="btn quiet" data-act="removeMember" data-id="${esc(id)}">Keluarkan</button>` : ''}</li>`).join('');
-  return `<div class="group-top">${avatar(g)}<div class="grow"><h2>${esc(g.name)}</h2><small>${inside ? `${g.members.length} anggota` : 'Anda bukan anggota lagi. Riwayat chat masih bisa dibaca.'}</small></div></div>
+      ${id === g.owner ? `<span class="tag">${tr('Pengelola')}</span>` : boss ? `<button class="btn quiet" data-act="removeMember" data-id="${esc(id)}">${tr('Keluarkan')}</button>` : ''}</li>`).join('');
+  return `<div class="group-top">${avatar(g)}<div class="grow"><h2>${esc(g.name)}</h2><small>${inside ? tr('{} anggota', g.members.length) : tr('Anda bukan anggota lagi. Riwayat chat masih bisa dibaca.')}</small></div></div>
     ${boss ? `<div class="group-edit"><input type="file" id="group-photo" accept="image/*" hidden>
-      <button class="btn quiet" data-act="renameGroup" data-id="${g.id}">Ganti nama</button>
-      <button class="btn quiet" data-act="pickGroupPhoto">${g.photo ? 'Ganti foto' : 'Pilih foto'}</button>
-      ${g.photo ? `<button class="btn quiet" data-act="dropGroupPhoto" data-id="${g.id}">Hapus foto</button>` : ''}</div>` : ''}
-    ${inside ? `<div class="set"><label for="group-mute">Bisukan grup<small class="hint">Pesan tetap masuk, tanpa bunyi dan notifikasi. Hanya di PC ini.</small></label>
+      <button class="btn quiet" data-act="renameGroup" data-id="${g.id}">${tr('Ganti nama')}</button>
+      <button class="btn quiet" data-act="pickGroupPhoto">${g.photo ? tr('Ganti foto') : tr('Pilih foto')}</button>
+      ${g.photo ? `<button class="btn quiet" data-act="dropGroupPhoto" data-id="${g.id}">${tr('Hapus foto')}</button>` : ''}</div>` : ''}
+    ${inside ? `<div class="set"><label for="group-mute">${tr('Bisukan grup')}<small class="hint">${tr('Pesan tetap masuk, tanpa bunyi dan notifikasi. Hanya di PC ini.')}</small></label>
       <input type="checkbox" class="switch" id="group-mute" ${g.muted ? 'checked' : ''}></div>` : ''}
     <ul class="picks">${inside ? list : ''}</ul>
-    <div class="ends">${boss && state.people.some((p) => !g.members.some((m) => m.id === p.id)) ? `<button class="btn quiet" data-act="addMembers" data-id="${g.id}">Tambah anggota</button>` : ''}
-      <button class="btn quiet bad" data-act="askLeave" data-id="${g.id}">${inside ? 'Keluar dari grup' : 'Hapus dari daftar'}</button>
-      <button class="btn" data-act="closeDialog">Tutup</button></div>`;
+    <div class="ends">${boss && state.people.some((p) => !g.members.some((m) => m.id === p.id)) ? `<button class="btn quiet" data-act="addMembers" data-id="${g.id}">${tr('Tambah anggota')}</button>` : ''}
+      <button class="btn quiet bad" data-act="askLeave" data-id="${g.id}">${inside ? tr('Keluar dari grup') : tr('Hapus dari daftar')}</button>
+      <button class="btn" data-act="closeDialog">${tr('Tutup')}</button></div>`;
 }
 
 // Daftar anggota ikut berubah selama kotaknya terbuka.
@@ -88,11 +88,11 @@ document.addEventListener('change', (e) => {
 const GROUP_ACTIONS = {
   closeDialog,
   newGroup: () => {
-    if (!state.people.length) return toast('Belum ada orang lain. Buka aplikasi ini di PC lain dulu.');
-    openDialog(`<form id="group-form"><h2>Buat grup</h2>
-      <div class="field"><label for="group-name">Nama grup</label><input id="group-name" maxlength="40" required autofocus autocomplete="off" placeholder="Contoh: Tim Gudang"></div>
-      <strong>Pilih anggota</strong><div class="picks">${pickHtml(state.people)}</div>
-      <div class="ends"><button class="btn quiet" type="button" data-act="closeDialog">Batal</button><button class="btn">Buat grup</button></div></form>`);
+    if (!state.people.length) return toast(tr('Belum ada orang lain. Buka aplikasi ini di PC lain dulu.'));
+    openDialog(`<form id="group-form"><h2>${tr('Buat grup')}</h2>
+      <div class="field"><label for="group-name">${tr('Nama grup')}</label><input id="group-name" maxlength="40" required autofocus autocomplete="off" placeholder="${tr('Contoh: Tim Gudang')}"></div>
+      <strong>${tr('Pilih anggota')}</strong><div class="picks">${pickHtml(state.people)}</div>
+      <div class="ends"><button class="btn quiet" type="button" data-act="closeDialog">${tr('Batal')}</button><button class="btn">${tr('Buat grup')}</button></div></form>`);
   },
   groupInfo: (id) => {
     openDialog('');
@@ -100,15 +100,15 @@ const GROUP_ACTIONS = {
     delete $('#dialog').dataset.shown;
     updateGroupInfo();
   },
-  addMembers: (id) => openDialog(`<form id="member-form" data-id="${esc(id)}"><h2>Tambah anggota</h2>
+  addMembers: (id) => openDialog(`<form id="member-form" data-id="${esc(id)}"><h2>${tr('Tambah anggota')}</h2>
       <div class="picks">${pickHtml(state.people.filter((p) => !group(id).members.some((m) => m.id === p.id)))}</div>
-      <div class="ends"><button class="btn quiet" type="button" data-act="groupInfo" data-id="${esc(id)}">Kembali</button><button class="btn">Tambahkan</button></div></form>`),
+      <div class="ends"><button class="btn quiet" type="button" data-act="groupInfo" data-id="${esc(id)}">${tr('Kembali')}</button><button class="btn">${tr('Tambahkan')}</button></div></form>`),
   pickGroupPhoto: () => $('#group-photo').click(),
   dropGroupPhoto: (id) => invoke('set_group_photo', { group: id, data: [] }),
   renameGroup: (id) => {
-    openDialog(`<form id="rename-form" data-id="${esc(id)}"><h2>Ganti nama grup</h2>
-      <div class="field"><label for="group-name">Nama baru</label><input id="group-name" maxlength="40" required autocomplete="off" value="${esc(group(id).name)}"></div>
-      <div class="ends"><button class="btn quiet" type="button" data-act="groupInfo" data-id="${esc(id)}">Kembali</button><button class="btn">Simpan</button></div></form>`);
+    openDialog(`<form id="rename-form" data-id="${esc(id)}"><h2>${tr('Ganti nama grup')}</h2>
+      <div class="field"><label for="group-name">${tr('Nama baru')}</label><input id="group-name" maxlength="40" required autocomplete="off" value="${esc(group(id).name)}"></div>
+      <div class="ends"><button class="btn quiet" type="button" data-act="groupInfo" data-id="${esc(id)}">${tr('Kembali')}</button><button class="btn">${tr('Simpan')}</button></div></form>`);
     $('#group-name').select();
   },
   removeMember: (member) => invoke('remove_member', { group: infoOpen, member }),
@@ -116,10 +116,10 @@ const GROUP_ACTIONS = {
     const g = group(id);
     const inside = g.state === 'in';
     const handOver = inside && g.owner === state.me.id && g.members.length > 1;
-    openDialog(`<h2>${inside ? 'Keluar dari' : 'Hapus'} ${esc(g.name)}?</h2>
-      <p class="field">${inside ? 'Anda tidak akan menerima pesan baru, dan grup ini hilang dari daftar chat.' : 'Grup ini hilang dari daftar chat.'}${handOver ? ' Pengelolaan grup diteruskan ke anggota lain.' : ''}</p>
-      <div class="ends"><button class="btn quiet" data-act="groupInfo" data-id="${g.id}">Batal</button>
-        <button class="btn danger" data-act="leaveGroup" data-id="${g.id}">${inside ? 'Keluar' : 'Hapus'}</button></div>`);
+    openDialog(`<h2>${inside ? tr('Keluar dari') : tr('Hapus')} ${esc(g.name)}?</h2>
+      <p class="field">${inside ? tr('Anda tidak akan menerima pesan baru, dan grup ini hilang dari daftar chat.') : tr('Grup ini hilang dari daftar chat.')}${handOver ? ` ${tr('Pengelolaan grup diteruskan ke anggota lain.')}` : ''}</p>
+      <div class="ends"><button class="btn quiet" data-act="groupInfo" data-id="${g.id}">${tr('Batal')}</button>
+        <button class="btn danger" data-act="leaveGroup" data-id="${g.id}">${inside ? tr('Keluar') : tr('Hapus')}</button></div>`);
   },
   leaveGroup: async (id) => {
     await invoke('leave_group', { group: id });
@@ -132,7 +132,7 @@ const GROUP_ACTIONS = {
 
 // Tombol dikunci selama diproses supaya klik ganda tidak membuat dua grup.
 async function once(form, work) {
-  if (!picked().length) return toast('Pilih minimal satu');
+  if (!picked().length) return toast(tr('Pilih minimal satu'));
   const button = form.querySelector('.btn:not([type])');
   button.disabled = true;
   try {

@@ -20,17 +20,17 @@ const replies = new Map(); // percakapan -> uid pesan yang sedang dibalas, atau 
 const urgents = new Set(); // percakapan yang pesan berikutnya ditandai penting
 
 const nameIn = (chat, id) => {
-  if (id === state.me.id || isOwn(chat)) return 'Anda';
+  if (id === state.me.id || isOwn(chat)) return tr('Anda');
   const g = group(chat);
-  return g ? memberName(g, id) : person(id)?.name ?? 'Tidak dikenal';
+  return g ? memberName(g, id) : person(id)?.name ?? tr('Tidak dikenal');
 };
-const quoteText = (m) => (m.file && !mediaKind(m.text) ? `File: ${m.text}` : lastText(m));
+const quoteText = (m) => (m.file && !mediaKind(m.text) ? tr('File: {}', m.text) : lastText(m));
 
-const replyBtn = (m) => `<button class="reply-btn" type="button" data-act="reply" data-id="${esc(m.uid)}" aria-label="Balas" title="Balas">${icon('reply')}</button>`;
-const urgentHtml = (m) => (m.urgent && !m.gone ? '<b class="urgent">Penting</b>' : '');
-const songQuoteHtml = (re) => `<div class="quote"><strong>Lagu yang didengar ${esc(nameIn(state.chat, re.from))}</strong><span>${esc(re.text)}</span></div>`;
-const quoteHtml = (m) => (m.re?.uid === SONG_UID ? songQuoteHtml(m.re) : m.re ? `<button class="quote" type="button" data-act="toQuoted" data-id="${esc(m.re.uid)}" title="Lihat pesan aslinya">
-  <strong>${esc(nameIn(state.chat, m.re.from))}</strong><span>${esc(m.re.text)}</span></button>` : '');
+const replyBtn = (m) => `<button class="reply-btn" type="button" data-act="reply" data-id="${esc(m.uid)}" aria-label="${tr('Balas')}" title="${tr('Balas')}">${icon('reply')}</button>`;
+const urgentHtml = (m) => (m.urgent && !m.gone ? `<b class="urgent">${tr('Penting')}</b>` : '');
+const songQuoteHtml = (re) => `<div class="quote"><strong>${tr('Lagu yang didengar {}', esc(nameIn(state.chat, re.from)))}</strong><span>${esc(re.text)}</span></div>`;
+const quoteHtml = (m) => (m.re?.uid === SONG_UID ? songQuoteHtml(m.re) : m.re ? `<button class="quote" type="button" data-act="toQuoted" data-id="${esc(m.re.uid)}" title="${tr('Lihat pesan aslinya')}">
+  <strong>${esc(nameIn(state.chat, m.re.from))}</strong><span>${esc(trShort(m.re.text))}</span></button>` : '');
 
 function setReply(chat, uid) {
   if (uid) replies.set(chat, uid); else replies.delete(chat);
@@ -42,13 +42,13 @@ function drawReply() {
   const editing = edits.get(state.chat);
   const urgent = urgents.has(state.chat);
   $('#composer [data-act="urgent"]')?.setAttribute('aria-pressed', urgent);
-  $('#text').placeholder = isOwn(state.chat) ? 'Tulis pesan untuk diri sendiri' : urgent ? 'Tulis pesan penting' : 'Tulis pesan';
+  $('#text').placeholder = isOwn(state.chat) ? tr('Tulis pesan untuk diri sendiri') : urgent ? tr('Tulis pesan penting') : tr('Tulis pesan');
   const { song } = (!editing && replies.get(state.chat)) || {};
   const m = state.messages.find((x) => x.uid === (editing ?? replies.get(state.chat)) && !x.gone);
   const stay = keepEnd();
   bar.hidden = !m && !song;
-  if (song) bar.innerHTML = `<div class="grow"><strong>Mengomentari lagu ${esc(nameIn(state.chat, state.chat))}</strong><small>♪ ${esc(song)}</small></div>${iconBtn('noReply', '', 'cross', 'Batal')}`;
-  else bar.innerHTML = m ? `<div class="grow"><strong>${editing ? 'Mengedit pesan' : `Membalas ${esc(m.me ? 'pesan Anda' : nameIn(state.chat, m.sender || state.chat))}`}</strong><small>${esc(quoteText(m))}</small></div>${iconBtn('noReply', '', 'cross', 'Batal')}` : '';
+  if (song) bar.innerHTML = `<div class="grow"><strong>${tr('Mengomentari lagu {}', esc(nameIn(state.chat, state.chat)))}</strong><small>♪ ${esc(song)}</small></div>${iconBtn('noReply', '', 'cross', tr('Batal'))}`;
+  else bar.innerHTML = m ? `<div class="grow"><strong>${editing ? tr('Mengedit pesan') : tr('Membalas {}', esc(m.me ? tr('pesan Anda') : nameIn(state.chat, m.sender || state.chat)))}</strong><small>${esc(quoteText(m))}</small></div>${iconBtn('noReply', '', 'cross', tr('Batal'))}` : '';
   stay();
 }
 
@@ -56,7 +56,8 @@ function drawReply() {
 async function sendText(peer, text) {
   const re = replies.get(peer) ?? null;
   const urgent = urgents.has(peer);
-  await invoke('send', { peer, text, re: re?.song ? null : re, song: re?.song ?? null, urgent });
+  const card = !cuts.has(peer) || cuts.get(peer) !== firstLink(text);
+  await invoke('send', { peer, text, re: re?.song ? null : re, song: re?.song ?? null, urgent, card });
   if (urgent) { urgents.delete(peer); drawReply(); }
   if (re && replies.get(peer) === re) setReply(peer, null);
 }
@@ -73,7 +74,7 @@ const REPLY_ACTIONS = {
     if (flash(uid)) return;
     // Mungkin hanya terlalu lama untuk ikut termuat.
     const messages = await invoke('messages', { peer: state.chat, upto: uid });
-    if (!messages.some((m) => m.uid === uid)) return toast('Pesan aslinya tidak ada di sini lagi');
+    if (!messages.some((m) => m.uid === uid)) return toast(tr('Pesan aslinya tidak ada di sini lagi'));
     await openAt(state.chat, uid);
   },
   // Berlaku untuk satu pesan berikutnya saja.

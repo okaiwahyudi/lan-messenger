@@ -5,14 +5,14 @@
   --bg: #ffffff; --side: #f1f4f8; --hover: #e4eaf2; --line: #d9e0e9; --ink: #15202e; --soft: #56657a;
   --blue: #1259c3; --on-blue: #ffffff; --mine: #d9e7fc; --green: #17803d; --red: #c22f2f; --song: #7a3fa0;
   --from0: #2f5590; --from1: #14625e; --from2: #94406b; --from3: #7d4a0d; --from4: #5b4b9c; --from5: #4c6470;
-  --tint: #d3e0f4; --quote: #bfd5f5; --veil: #dfe4eb;
+  --site: rgb(255 255 255 / .75); --tint: #d3e0f4; --quote: #bfd5f5; --veil: #dfe4eb;
 }
 /* Tanpa light-dark(), yang baru ada di iOS 17.5. */
 @media (prefers-color-scheme: dark) { :root:not(.light) {
   --bg: #141b24; --side: #10161e; --hover: #1d2733; --line: #263240; --ink: #e8edf3; --soft: #9aa9bb;
   --blue: #69a5ff; --on-blue: #0b1624; --mine: #1d3a63; --green: #4cc474; --red: #ff8080; --song: #cba0ea;
   --from0: #8fb6ec; --from1: #6accc6; --from2: #ee9cc5; --from3: #e8b06c; --from4: #b9aaf5; --from5: #a9c0cc;
-  --tint: #24395a; --quote: #28497a; --veil: #222c39;
+  --site: rgb(0 0 0 / .22); --tint: #24395a; --quote: #28497a; --veil: #222c39;
 } }
 /* Tema yang dipilih di HP ini. Isinya sama dengan di atas. */
 :root.light { color-scheme: light; }
@@ -21,7 +21,7 @@
   --bg: #141b24; --side: #10161e; --hover: #1d2733; --line: #263240; --ink: #e8edf3; --soft: #9aa9bb;
   --blue: #69a5ff; --on-blue: #0b1624; --mine: #1d3a63; --green: #4cc474; --red: #ff8080; --song: #cba0ea;
   --from0: #8fb6ec; --from1: #6accc6; --from2: #ee9cc5; --from3: #e8b06c; --from4: #b9aaf5; --from5: #a9c0cc;
-  --tint: #24395a; --quote: #28497a; --veil: #222c39;
+  --site: rgb(0 0 0 / .22); --tint: #24395a; --quote: #28497a; --veil: #222c39;
 }
 * { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
 [hidden] { display: none !important; }
@@ -107,7 +107,7 @@ details { padding: 0 8px; } summary { padding: 9px 0; cursor: pointer; overflow-
 progress { display: block; width: calc(100% - 16px); height: 5px; margin: 6px 8px 0; appearance: none; border: 0; border-radius: 3px; background: var(--line); overflow: hidden; }
 progress::-webkit-progress-bar { background: var(--line); } progress::-webkit-progress-value { background: var(--blue); } progress::-moz-progress-bar { background: var(--blue); }
 
-.over { display: flex; align-items: center; flex: none; padding: 8px 6px 0 12px; border-top: 1px solid var(--line); } .over .quote { flex: 1; min-width: 0; margin: 0; } .over .quote span { -webkit-line-clamp: 1; } .over:not([hidden]) + .write { border-top: 0; }
+.over { display: flex; align-items: center; flex: none; padding: 8px 6px 0 12px; border-top: 1px solid var(--line); } .over .quote { flex: 1; min-width: 0; margin: 0; } .over .quote span { -webkit-line-clamp: 1; } .over:not([hidden]) ~ .write { border-top: 0; }
 .write { display: flex; align-items: flex-end; gap: 2px; flex: none; padding: 8px 8px calc(8px + var(--low)); border-top: 1px solid var(--line); background: var(--bg); } .typing-now { --low: 0px; }
 .write .ib { color: var(--blue); } .write textarea { flex: 1; max-height: 132px; border-radius: 22px; background: var(--side); resize: none; } .write .send { margin-left: 6px; }
 .ib.send { background: var(--blue); color: var(--on-blue); } .no-write { flex: none; padding: 14px 16px calc(14px + var(--low)); border-top: 1px solid var(--line); color: var(--soft); text-align: center; }
@@ -136,3 +136,13 @@ a.btn { display: grid; place-items: center; text-align: center; text-decoration:
 /* Di atas, supaya tidak menutupi tombol, dan ketukan selalu menembusnya. */
 #toast { position: fixed; z-index: 9; left: 50%; top: calc(70px + var(--high)); pointer-events: none; transform: translateX(-50%); width: max-content; max-width: 88%; padding: 10px 16px; border-radius: 10px; background: var(--ink); color: var(--bg); opacity: 0; visibility: hidden; transition: opacity .15s; } #toast.show { opacity: 1; visibility: visible; }
 @media (min-width: 700px) { #app { left: 50%; right: auto; width: 640px; transform: translateX(-50%); border-inline: 1px solid var(--line); } }
+/* Link dan kartunya */
+.msg.has-site { width: 320px; padding: 4px; } .has-site > :is(p, .meta, .from, .tag) { margin-inline: 8px; } .has-site > p { margin-top: 6px; } .has-site > .meta { padding-bottom: 3px; } .has-site > .quote { width: calc(100% - 8px); margin: 4px; }
+.msg .site { display: block; overflow: hidden; border-radius: 11px 11px 8px 8px; background: var(--site); color: inherit; text-decoration: none; }
+.site-pic { display: block; aspect-ratio: 1.91; background: var(--veil); } .site-pic img { display: block; width: 100%; height: 100%; object-fit: cover; } .site-pic img:not([src]) { display: none; } .site-text { display: block; padding: 8px 10px 9px; }
+.site strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 15px; line-height: 1.35; } .site-text > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; color: var(--soft); font-size: 13.5px; line-height: 1.4; }
+.site small { display: flex; align-items: center; gap: 5px; margin-top: 4px; color: var(--soft); font-size: 13px; } .site small svg { width: 14px; height: 14px; flex: none; }
+.ahead { display: flex; align-items: center; gap: 10px; flex: none; padding: 8px 6px 0 12px; border-top: 1px solid var(--line); } .ahead[hidden] { display: none; } .over:not([hidden]) + .ahead { border-top: 0; } .ahead:not([hidden]) + .write { border-top: 0; }
+.no-pic { display: grid; place-items: center; width: 52px; height: 52px; flex: none; overflow: hidden; border-radius: 8px; background: var(--hover); color: var(--soft); } .no-pic img { width: 100%; height: 100%; object-fit: cover; } .no-pic img:not([src]) { display: none; } .no-pic svg { width: 22px; height: 22px; }
+.ahead :is(strong, small) { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; } .ahead small { color: var(--soft); }
+.msg a.site, a.item { color: inherit; text-decoration: none; }

@@ -7,12 +7,12 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <nav class="rail" aria-label="Menu utama">
+  <nav class="rail" aria-label="Menu utama" data-tr="Menu utama">
     <div class="rail-menu" id="menu"></div>
-    <button class="me" data-act="page" data-id="settings" aria-label="Profil saya" id="me"></button>
+    <button class="me" data-act="page" data-id="settings" aria-label="Profil saya" data-tr="Profil saya" id="me"></button>
   </nav>
   <div class="page" id="page"></div>
-  <div class="call" id="call" role="dialog" aria-label="Panggilan" hidden>
+  <div class="call" id="call" role="dialog" aria-label="Panggilan" data-tr="Panggilan" hidden>
     <button class="shrink" id="shrink" data-act="shrink" hidden></button>
     <video id="remote-video" autoplay playsinline muted hidden></video>
     <div class="tiles" id="tiles" hidden></div>
@@ -20,11 +20,13 @@
     <video id="self-video" autoplay playsinline muted hidden></video>
     <div class="controls" id="controls"></div>
   </div>
-  <div class="bar" id="bar" role="dialog" aria-label="Panggilan"></div>
+  <div class="bar" id="bar" role="dialog" aria-label="Panggilan" data-tr="Panggilan"></div>
   <dialog id="dialog"></dialog>
-  <dialog id="viewer" class="viewer" aria-label="Gambar dan video"></dialog>
+  <dialog id="viewer" class="viewer" aria-label="Gambar dan video" data-tr="Gambar dan video"></dialog>
   <div class="msg-menu" id="msg-menu" role="menu" hidden></div>
   <div class="toast" id="toast" role="status"></div>
+  <script src="en.js"></script>
+  <script src="bahasa.js"></script>
   <script src="sound.js"></script>
   <script src="call.js"></script>
   <script src="files.js"></script>
@@ -36,6 +38,7 @@
   <script src="rooms.js"></script>
   <script src="reply.js"></script>
   <script src="menu.js"></script>
+  <script src="link.js"></script>
   <script src="find.js"></script>
   <script src="voice.js"></script>
   <script src="shot.js"></script>

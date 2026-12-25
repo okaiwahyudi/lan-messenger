@@ -9,7 +9,10 @@ chat saat panggilan) selesai dan lulus uji
 beberapa jendela di satu PC. Chat grup juga selesai dan lulus uji yang sama. Belum pernah diuji di dua PC berbeda (firewall, VLAN).
 
 - `ui/`: tampilan HTML/CSS/JS tanpa build. Bicara ke Rust lewat `invoke`.
-- `ui/call.js`: telepon, video call, berbagi layar lewat WebRTC, tanpa STUN; sinyal lewat `Wire::Call`.
+- `ui/call.js`: telepon, video call, berbagi layar lewat WebRTC; sinyal lewat `Wire::Call`. Yang diangkat dijawab dulu,
+  mikrofon dan kamera menyusul (`turnOn`): kotak izin WebView2 yang belum ditekan tidak boleh menahan panggilan.
+- `src-tauri/src/stun.rs`: alamat balik untuk telepon antar-router. Yang ditanyai hanya PC lawan bicara, lewat port UDP
+  penemuan; tidak ada server STUN di internet. Kedua PC perlu 0.8.2 ke atas.
 - `ui/files.js`: tampilan kirim/terima file.
 - `src-tauri/src/files.rs`: file lewat koneksi chat yang sama. Penerima yang meminta
   (Get + offset), jadi bisa dilanjutkan; hash BLAKE3 dicek di akhir.
@@ -37,6 +40,13 @@ beberapa jendela di satu PC. Chat grup juga selesai dan lulus uji yang sama. Bel
 - Gambar yang ditempel disimpan di `%APPDATA%/.../tempel`; yang tidak jadi dikirim dihapus saat aplikasi dibuka.
 - `src-tauri/src/preview.rs` + `ui/preview.js`: foto dan video di chat. Tampilan membacanya lewat protokol
   `lihat`, yang hanya membuka gambar/video yang tercatat di chat atau baru dipilih untuk dikirim.
+- `src-tauri/src/site.rs` + `ui/link.js`: link di chat bisa diklik dan punya kartu pratinjau. Pesannya dikirim dulu; kartunya
+  menyusul sebagai `Wire::Change` jenis `card`, jadi jalan juga di grup, antrean offline, dan diabaikan versi lama. Sebagian
+  situs (Tokopedia) menolak dibaca selain dari browser; linknya lalu tampil tanpa kartu.
+- `ui/bahasa.js` + `ui/en.js` + `src-tauri/src/bahasa.rs`: bahasa tampilan. Kalimat Indonesia di kode adalah kuncinya:
+  `tr('Kirim ke {}', nama)`. Setiap tulisan baru di layar harus lewat `tr` dan punya padanan di `en.js` (diperiksa `cargo test`).
+  Kesalahan dari Rust tetap Indonesia dan diterjemahkan saat tampil (`trPc`, bagian `pc`). Tulisan di tetapan tingkat atas
+  diterjemahkan di tempat dipakai, supaya ikut berganti. HP memakai kedua file yang sama.
 - `src-tauri/src/live.rs` + `ui/live.js`: "sedang mengetik" dan lagu yang sedang didengar (dari kontrol media
   Windows). Tidak disimpan, tidak diulang; versi lama mengabaikannya.
 - `src-tauri/src/link.rs`: enkripsi Noise XX. ID PC = kunci publiknya.
@@ -102,6 +112,11 @@ beberapa jendela di satu PC. Chat grup juga selesai dan lulus uji yang sama. Bel
   kamera tidak boleh pernah menyala otomatis. Jangan longgarkan aturan ini.
 - Pilihan "Langsung nyala" (bawaan) hanya untuk panggilan yang ditekan pengguna: menelepon,
   Terima, atau Ctrl+Alt+T. Tidak berlaku untuk auto answer.
+- Pratinjau link selalu nyala, tanpa pilihan di Pengaturan (keputusan pemilik). Hanya PC pengirim yang membuka situsnya;
+  penerima dan HP tidak menghubungi situs sebelum linknya diklik. Alamat di jaringan sendiri tidak pernah dihubungi.
+  Selain Update, hanya ini yang memakai internet.
+- Bahasa: bawaannya ikut Windows (selain Indonesia menjadi Inggris), dan HP punya pilihannya sendiri. Yang disimpan dan dikirim ke
+  PC lain (catatan grup, kutipan, judul pengumuman, penanda foto dan GIF) harus tetap Indonesia. Isi chat tidak diterjemahkan.
 - Tombol X hanya menyembunyikan ke tray. Keluar lewat menu ikon tray. Selama panggilan,
   X dan minimize berarti bentuk kecil, atau minimize biasa jika pengguna memilih "Disembunyikan".
 - Bar tidak boleh merebut fokus dari game (`set_focusable(false)`), dan selalu tampil selama

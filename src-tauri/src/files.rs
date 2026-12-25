@@ -6,6 +6,7 @@
 //! Status: offer, active, paused, done, declined, cancelled, failed.
 
 use crate::{
+    bahasa::{say, t},
     groups::is_group,
     media::image_kind_of,
     link::{Out, Res, Wire},
@@ -84,10 +85,14 @@ pub fn label(name: &str) -> String {
     }
 }
 
-/// "Mengirim foto", "Mengirim file: a.pdf", dan seterusnya.
+/// "Mengirim foto", "Mengirim file: a.pdf", dan seterusnya, dalam bahasa pilihan pengguna.
 pub fn sending(name: &str) -> String {
-    let l = label(name);
-    format!("Mengirim {}{}", l[..1].to_lowercase(), &l[1..])
+    match crate::preview::kind(name) {
+        _ if is_voice(name) => t("Mengirim pesan suara").into(),
+        Some(("image", _)) => t("Mengirim foto").into(),
+        Some(_) => t("Mengirim video").into(),
+        None => say("Mengirim file: {}", &[name]),
+    }
 }
 
 /// Nama dari PC lain tidak boleh menentukan folder atau menipu ekstensi.
@@ -183,7 +188,7 @@ impl Node {
         if size <= crate::preview::AUTO_MAX && image_kind_of(path).is_some() {
             return self.send_photo(chat, path, re);
         }
-        self.send_group(chat, &name, re.and_then(|uid| self.quote(chat, uid)), Some((path, size)), false)
+        self.send_group(chat, &name, re.and_then(|uid| self.quote(chat, uid)), Some((path, size)), false).map(drop)
     }
 
     /// Penerima meminta isi file mulai dari `offset`.

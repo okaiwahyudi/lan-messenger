@@ -6,12 +6,14 @@
 //! Yang boleh mengedit dan menghapus hanya penulisnya: penerima mencocokkan `from` dengan pengirim pesan.
 
 use crate::{
+    bahasa::{say, t, word},
     groups::is_group,
     link::{Res, Wire},
     live::PING,
     media::{gif_of, photo_of, short},
     node::{now, Event, Link, Node, MAX_TEXT},
-    store::{Announce, Change, Found, Message},
+    site::{first_link, fits},
+    store::{Announce, Change, Db, Found, Message},
 };
 use std::{path::PathBuf, sync::Arc};
 use uuid::Uuid;
@@ -19,6 +21,11 @@ use uuid::Uuid;
 pub const GONE: &str = "Pesan dihapus";
 /// Baris pertama pengumuman. Versi lama menampilkannya sebagai teks biasa.
 const ANNOUNCE: &str = "📢 Pengumuman\n";
+
+/// Judul pengumuman dalam bahasa pengguna. Yang disimpan dan dikirim tetap Indonesia.
+pub fn headline(text: &str) -> String {
+    text.strip_prefix(ANNOUNCE).map_or_else(|| text.into(), |rest| format!("📢 {}\n{rest}", t("Pengumuman")))
+}
 
 fn text<E: ToString>(e: E) -> String {
     e.to_string()
@@ -35,7 +42,7 @@ fn plain(m: &Message) -> bool {
 
 impl Node {
     /// Mengantre satu perubahan untuk semua orang di percakapan itu, lalu mengirimnya ke yang online.
-    fn change(&self, chat: &str, uid: &str, kind: &str, body: &str) -> Result<(), String> {
+    pub(crate) fn change(&self, chat: &str, uid: &str, kind: &str, body: &str) -> Result<(), String> {
         if chat == self.id {
             // Chat ke diri sendiri: tidak ada orang lain yang perlu diberi tahu.
             (self.notify)(Event::Changed);
@@ -67,7 +74,7 @@ impl Node {
         self.store.message(chat, uid).map_err(text)?.filter(|m| m.me || chat == self.id).ok_or("Hanya pesan Anda sendiri yang bisa diubah.".into())
     }
 
-    pub fn edit_message(&self, chat: &str, uid: &str, body: &str) -> Result<(), String> {
+    pub fn edit_message(self: &Arc<Self>, chat: &str, uid: &str, body: &str) -> Result<(), String> {
         let body = body.trim();
         if body.is_empty() || body.chars().count() > MAX_TEXT {
             return Err(format!("Pesan harus 1 sampai {MAX_TEXT} karakter."));
@@ -81,7 +88,18 @@ impl Node {
         }
         self.can_change(chat)?;
         self.store.edit(chat, uid, m.me, &m.sender, body).map_err(text)?;
-        self.change(chat, uid, "edit", body)
+        self.fit_card(chat, uid, &m, body).map_err(text)?;
+        self.change(chat, uid, "edit", body)?;
+        // Link yang sama tidak diambil lagi: mungkin memang dikirim tanpa kartu.
+        if first_link(&m.text) != first_link(body) {
+            self.add_card(vec![(chat.into(), uid.into())], body);
+        }
+        Ok(())
+    }
+
+    /// Kartu dari link yang sudah tidak ada di pesannya ikut hilang.
+    fn fit_card(&self, chat: &str, uid: &str, m: &Message, body: &str) -> Db<()> {
+        if m.card.as_ref().is_some_and(|c| !fits(body, c)) { self.store.set_card(chat, uid, m.me, &m.sender, None) } else { Ok(()) }
     }
 
     /// Diperiksa sebelum mengubah apa pun di PC ini.
@@ -163,8 +181,14 @@ impl Node {
         }
         match c.kind.as_str() {
             "edit" if !c.text.trim().is_empty() => {
-                if self.store.message_from(chat, &c.uid, sender)?.is_some_and(|m| plain(&m)) {
+                if let Some(m) = self.store.message_from(chat, &c.uid, sender)?.filter(plain) {
                     self.store.edit(chat, &c.uid, false, sender, &c.text)?;
+                    self.fit_card(chat, &c.uid, &m, &c.text)?;
+                }
+            }
+            "card" => {
+                if let Some(m) = self.store.message_from(chat, &c.uid, sender)?.filter(plain) {
+                    self.on_card(from, chat, &c.uid, sender, &m.text, &c.text)?;
                 }
             }
             "del" => {
@@ -179,8 +203,9 @@ impl Node {
                 let mine = self.store.message(chat, &c.uid)?.filter(|m| m.me);
                 if let (Some(m), false, false) = (mine, c.text.is_empty(), self.muted(chat)) {
                     let who = self.store.contact_name(from)?.unwrap_or_else(|| "Seseorang".into());
-                    let what: String = if m.file.is_some() { crate::files::label(&m.text) } else { short(&m.text).into() };
-                    let body = format!("{} untuk: {}", c.text, what.chars().take(80).collect::<String>());
+                    let what = if m.file.is_some() { crate::files::label(&m.text) } else { short(&m.text).into() };
+                    let what = if what == m.text { crate::changes::headline(&what) } else { word(&what) };
+                    let body = say("{} untuk: {}", &[&c.text, &what.chars().take(80).collect::<String>()]);
                     let (name, body) = match group {
                         Some(g) => (g.name, format!("{who}: {body}")),
                         None => (who, body),
@@ -209,9 +234,19 @@ impl Node {
         } else if let Some(hash) = gif_of(&m.text).or(photo_of(&m.text)) {
             self.media_file(hash).ok_or("Gambar ini belum selesai diunduh.")?;
         }
+        let card = m.card.clone().map(|mut c| {
+            if self.media_file(&c.image).is_none() {
+                c.image.clear();
+            }
+            c
+        });
         let errors: Vec<String> = to.iter().filter_map(|id| match &path {
             Some(p) => self.send_path(id, p, None).err(),
-            None => self.say_from(id, &m.text, None, false, phone).err(),
+            None => match self.say_from(id, &m.text, None, false, phone) {
+                // Kartunya ikut diteruskan. Situsnya tidak dibuka lagi.
+                Ok(new) => card.as_ref().and_then(|c| self.put_card(id, &new, c).err()),
+                Err(e) => Some(e),
+            },
         }).collect();
         if errors.is_empty() { Ok(()) } else { Err(errors.join(" ")) }
     }
@@ -224,7 +259,7 @@ impl Node {
     }
 
     /// Dikirim sebagai pesan biasa ke chat setiap orang, jadi tetap sampai ke yang sedang offline.
-    pub fn broadcast(&self, to: &[String], body: &str, urgent: bool) -> Result<(), String> {
+    pub fn broadcast(self: &Arc<Self>, to: &[String], body: &str, urgent: bool) -> Result<(), String> {
         let body = body.trim();
         let full = format!("{ANNOUNCE}{body}");
         if body.is_empty() || full.chars().count() > MAX_TEXT {
@@ -234,6 +269,7 @@ impl Node {
             return Err("Pilih minimal satu orang.".into());
         }
         let (id, ts) = (Uuid::new_v4().to_string(), now());
+        let mut sent = vec![];
         for peer in to {
             if !self.store.has_contact(peer).map_err(text)? {
                 continue;
@@ -242,8 +278,10 @@ impl Node {
             m.urgent = urgent;
             self.store.add_message(peer, &m).map_err(text)?;
             self.store.add_announce(&id, peer, &m.uid, body, ts).map_err(text)?;
+            sent.push((peer.clone(), m.uid.clone()));
             self.post(peer, Wire::Msg { uid: m.uid, text: m.text, ts, re: None, urgent });
         }
+        self.add_card(sent, body);
         (self.notify)(Event::Changed);
         Ok(())
     }

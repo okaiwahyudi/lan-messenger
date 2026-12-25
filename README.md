@@ -25,6 +25,8 @@ Aplikasi Windows untuk chat, telepon, video call, dan kirim file antar-PC yang b
 - **Pesan penting** yang notifikasinya tetap tampil sampai ditutup
 - **Chat lengkap:** balas, edit, hapus, reaksi, emoji, GIF, pesan suara, dan pencarian
 - **Screenshot** dengan panah, kotak, dan coretan
+- **Link** yang bisa diklik, dengan gambar dan judul situsnya
+- **Bahasa** Indonesia atau Inggris
 
 ## Syaratnya
 
@@ -34,7 +36,7 @@ Aplikasi Windows untuk chat, telepon, video call, dan kirim file antar-PC yang b
 | **Jaringan** | Router atau jaringan kantor yang sama. Kabel LAN dan WiFi boleh campur, asalkan bukan WiFi tamu |
 | **Untuk telepon** | Mikrofon dan speaker atau headset. Kamera hanya untuk video call |
 | **Untuk HP** | iPhone atau Android dengan Safari atau Chrome, di jaringan yang sama dengan PC |
-| **Internet** | Hanya untuk mengunduh aplikasi dan update |
+| **Internet** | Tidak wajib. Hanya untuk mengunduh aplikasi, update, dan kartu pratinjau link |
 | **Tidak perlu** | Server, akun, email, atau nomor HP |
 
 ## Cara menggunakan
@@ -43,7 +45,7 @@ Aplikasi Windows untuk chat, telepon, video call, dan kirim file antar-PC yang b
 2. **Izinkan jaringan.** Jika Windows Firewall bertanya, izinkan untuk jaringan **Private**.
 3. **Tulis nama Anda** di menu **Pengaturan**, supaya teman mudah mengenali.
 4. **Pilih teman** di menu **Kontak**, lalu mulai chat.
-5. **Telepon, video call, dan file.** Tombol telepon dan video ada di atas chat. Untuk mengirim file, seret ke dalam chat atau tekan ikon klip.
+5. **Telepon, video call, dan file.** Tombol telepon dan video ada di atas chat. Saat pertama kali menelepon atau mengangkat, tekan **Allow** (Izinkan) di kotak kecil kiri atas supaya mikrofon menyala. Untuk mengirim file, seret ke dalam chat atau tekan ikon klip.
 6. **Buat grup** dengan tombol di atas daftar chat.
 
 **Teman tidak muncul?** Pastikan aplikasinya terbuka di kedua PC, lalu masukkan alamat IP-nya di menu **Kontak**.
@@ -89,7 +91,7 @@ WA tetap cocok untuk menghubungi orang di luar kantor. LAN Messenger dibuat untu
 
 <details><summary><b>Benar bisa tanpa internet?</b></summary>
 
-Ya, untuk chat, telepon, video call, dan kirim file. Yang harus tetap menyala adalah router atau WiFi kantor. Internet hanya dipakai untuk mengunduh aplikasi dan update.
+Ya, untuk chat, telepon, video call, dan kirim file. Yang harus tetap menyala adalah router atau WiFi kantor. Internet hanya dipakai untuk mengunduh aplikasi, update, dan membuat kartu pratinjau saat Anda mengirim link. Tanpa internet, linknya tetap terkirim tanpa kartu.
 
 </details>
 

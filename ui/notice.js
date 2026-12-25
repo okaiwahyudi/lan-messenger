@@ -12,10 +12,10 @@ const smallHtml = (n) => `<button class="small" data-act="notice_open" data-peer
   <span class="text"><strong>${esc(n.name)}</strong><span>${esc(n.text)}</span></span>
   ${n.count > 1 ? `<i>${n.count}</i>` : ''}</button>`;
 const bigHtml = (n) => `<div class="card ${n.ping ? 'ping' : ''}">
-  <header><strong>${esc(n.name)}</strong>${n.count > 1 ? `<b>${n.count} pesan</b>` : ''}</header>
+  <header><strong>${esc(n.name)}</strong>${n.count > 1 ? `<b>${tr('{} pesan', n.count)}</b>` : ''}</header>
   <p>${esc(n.text)}</p>
-  <footer><button class="open" data-act="notice_open" data-peer="${esc(n.peer)}">Buka chat</button>
-    <button data-act="notice_close" data-peer="${esc(n.peer)}">Tutup</button></footer></div>`;
+  <footer><button class="open" data-act="notice_open" data-peer="${esc(n.peer)}">${tr('Buka chat')}</button>
+    <button data-act="notice_close" data-peer="${esc(n.peer)}">${tr('Tutup')}</button></footer></div>`;
 
 async function face(el, [hash, from]) {
   try {
@@ -42,6 +42,7 @@ function newCard(n) {
 }
 
 async function show(sound) {
+  setLang(await invoke('language'));
   const all = await invoke('notices');
   const keep = new Set();
   for (const n of all) {

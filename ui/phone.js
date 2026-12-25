@@ -7,20 +7,20 @@ let phoneMore = false; // kode QR untuk HP tambahan
 let phoneOpen = false;
 let phoneTimer;
 
-const phonePage = () => '<div class="single"><header class="head"><h1>HP</h1></header><div id="phones"></div></div>';
-const qrHtml = (s) => `<div class="phone-qr"><svg viewBox="-3 -3 ${s.size + 6} ${s.size + 6}" role="img" aria-label="Kode QR untuk menghubungkan HP"><path d="${s.path}"/></svg>
-  <div><ol><li>Sambungkan HP ke WiFi yang sama.</li><li>Arahkan kamera HP ke kode ini, lalu buka tautan yang muncul.</li><li>Pastikan angka di HP sama dengan ini: <strong>${s.code}</strong></li></ol>
-    <small class="hint">Kode ini untuk satu HP dan berganti sendiri. Jangan dibagikan: yang memindainya bisa membaca dan mengirim chat atas nama Anda.</small></div></div>`;
+const phonePage = () => `<div class="single"><header class="head"><h1>${tr('HP')}</h1></header><div id="phones"></div></div>`;
+const qrHtml = (s) => `<div class="phone-qr"><svg viewBox="-3 -3 ${s.size + 6} ${s.size + 6}" role="img" aria-label="${tr('Kode QR untuk menghubungkan HP')}"><path d="${s.path}"/></svg>
+  <div><ol><li>${tr('Sambungkan HP ke WiFi yang sama.')}</li><li>${tr('Arahkan kamera HP ke kode ini, lalu buka tautan yang muncul.')}</li><li>${tr('Pastikan angka di HP sama dengan ini:')} <strong>${s.code}</strong></li></ol>
+    <small class="hint">${tr('Kode ini untuk satu HP dan berganti sendiri. Jangan dibagikan: yang memindainya bisa membaca dan mengirim chat atas nama Anda.')}</small></div></div>`;
 function phonesHtml(s) {
-  const seen = (p) => (p.live ? 'Sedang dipakai' : `Terakhir dipakai ${day(p.seen).toLowerCase()}, ${hour(p.seen)}`);
-  const problem = s.error || (s.path && state.me.ip === '-' ? 'PC ini belum tersambung ke jaringan. Sambungkan dulu ke WiFi atau kabel LAN.' : '');
+  const seen = (p) => (p.live ? tr('Sedang dipakai') : tr('Terakhir dipakai {}, {}', day(p.seen).toLowerCase(), hour(p.seen)));
+  const problem = trPc(s.error) || (s.path && state.me.ip === '-' ? tr('PC ini belum tersambung ke jaringan. Sambungkan dulu ke WiFi atau kabel LAN.') : '');
   const qr = problem ? '' : s.path && qrHtml(s);
   const bad = problem ? `<p class="lead bad">${esc(problem)}</p>` : '';
-  if (!s.phones.length) return `<p class="lead">Pindai kode ini untuk membuka LAN Messenger di HP, lewat Safari atau Chrome.</p>${bad}${qr}`;
-  return `${bad}${s.phones.map((p) => `<div class="set"><span>${esc(p.name)}<small class="hint">${seen(p)}</small></span><button class="btn quiet bad" data-act="phoneDrop" data-id="${esc(p.id)}">Putuskan</button></div>`).join('')}
-    <div class="set"><span>Kirim file antara PC dan HP<small class="hint">Lewat chat ke diri sendiri. File dari HP masuk ke folder "Dari HP".</small></span>
-      <div><button class="btn quiet" data-act="phoneFolder">Buka folder</button><button class="btn" data-act="open" data-id="${esc(state.own.id)}">Buka chat</button></div></div>
-    ${qr || '<div class="set"><span>Hubungkan HP lain</span><button class="btn quiet" data-act="phoneMore">Tampilkan kode QR</button></div>'}`;
+  if (!s.phones.length) return `<p class="lead">${tr('Pindai kode ini untuk membuka LAN Messenger di HP, lewat Safari atau Chrome.')}</p>${bad}${qr}`;
+  return `${bad}${s.phones.map((p) => `<div class="set"><span>${esc(p.name)}<small class="hint">${seen(p)}</small></span><button class="btn quiet bad" data-act="phoneDrop" data-id="${esc(p.id)}">${tr('Putuskan')}</button></div>`).join('')}
+    <div class="set"><span>${tr('Kirim file antara PC dan HP')}<small class="hint">${tr('Lewat chat ke diri sendiri. File dari HP masuk ke folder "Dari HP".')}</small></span>
+      <div><button class="btn quiet" data-act="phoneFolder">${tr('Buka folder')}</button><button class="btn" data-act="open" data-id="${esc(state.own.id)}">${tr('Buka chat')}</button></div></div>
+    ${qr || `<div class="set"><span>${tr('Hubungkan HP lain')}</span><button class="btn quiet" data-act="phoneMore">${tr('Tampilkan kode QR')}</button></div>`}`;
 }
 // Dipanggil setiap kali halaman digambar, jadi juga saat menu HP ditinggalkan.
 async function loadPhones() {
@@ -41,14 +41,14 @@ const PHONE_ACTIONS = {
   phoneFolder: () => invoke('phone_folder'),
   phoneDrop: async (id) => {
     await invoke('phone_drop', { id });
-    toast('HP diputuskan');
+    toast(tr('HP diputuskan'));
   },
 };
 // `name` terisi jika ada HP baru.
 function onPhones(name) {
   if (name) {
     phoneMore = false;
-    toast(`${name} terhubung`);
+    toast(tr('{} terhubung', name));
   }
   loadPhones().catch(toast);
   refresh();
@@ -56,18 +56,18 @@ function onPhones(name) {
 
 /* ---------- Chat ke diri sendiri ---------- */
 const isOwn = (id) => !!id && id === state.own?.id;
-const ownFrom = (m) => (m.me ? '' : `Dari ${esc(m.sender || 'HP')} · `);
-const ownLast = (m) => (m ? (m.me ? '' : 'Dari HP: ') + lastText(m) : 'Catatan, foto, dan file untuk diri sendiri');
+const ownFrom = (m) => (m.me ? '' : `${tr('Dari {}', esc(m.sender || tr('HP')))} · `);
+const ownLast = (m) => (m ? (m.me ? '' : `${tr('Dari HP:')} `) + lastText(m) : tr('Catatan, foto, dan file untuk diri sendiri'));
 const ownFileText = (f) => ({
-  active: 'Menerima', done: f.me ? (state.own.phones.length ? 'Bisa diambil di HP' : '') : 'Tersimpan di PC', taken: 'Sudah disimpan di HP',
-  cancelled: 'Dibatalkan', failed: 'Gagal. Kirim ulang dari HP',
+  active: tr('Menerima'), done: f.me ? (state.own.phones.length ? tr('Bisa diambil di HP') : '') : tr('Tersimpan di PC'), taken: tr('Sudah disimpan di HP'),
+  cancelled: tr('Dibatalkan'), failed: tr('Gagal. Kirim ulang dari HP'),
 }[f.state] ?? '');
 
 const ownHeadHtml = (p) => `${avatar(p)}<div class="grow"><h2>${esc(p.name)}</h2>
-    <small>${p.phones.length ? `Terhubung dengan ${esc(p.phones.join(', '))}` : 'Catatan dan file untuk diri sendiri'}</small></div>
-  ${p.phones.length ? '' : '<button class="btn quiet" data-act="page" data-id="hp">Hubungkan HP</button>'}${p.last ? iconBtn('askDeleteChat', p.id, 'trash', 'Hapus chat') : ''}`;
+    <small>${p.phones.length ? tr('Terhubung dengan {}', esc(p.phones.join(', '))) : tr('Catatan dan file untuk diri sendiri')}</small></div>
+  ${p.phones.length ? '' : `<button class="btn quiet" data-act="page" data-id="hp">${tr('Hubungkan HP')}</button>`}${p.last ? iconBtn('askDeleteChat', p.id, 'trash', tr('Hapus chat')) : ''}`;
 function ownMessageHtml(p, m) {
   if (m.file) return fileMessageHtml({ peer: p.id, uid: m.uid, me: m.me, name: m.text, ...m.file }, m);
-  return `<div class="msg ${m.me ? 'mine' : ''} ${photoOf(m.text) ? 'media' : ''}" data-uid="${esc(m.uid)}">${toolsHtml(m)}${quoteHtml(m)}${m.gone ? GONE : textHtml(m, p.id)}
-    <small class="meta">${ownFrom(m)}${hour(m.ts)}${m.edited ? ' · diedit' : ''}${keepHtml(m)}</small>${reactsHtml(m)}</div>`;
+  return `<div class="msg ${m.me ? 'mine' : ''} ${photoOf(m.text) ? 'media' : ''}" data-uid="${esc(m.uid)}">${toolsHtml(m)}${quoteHtml(m)}${m.gone ? goneHtml() : textHtml(m, p.id)}
+    <small class="meta">${ownFrom(m)}${hour(m.ts)}${m.edited ? ` · ${tr('diedit')}` : ''}${keepHtml(m)}</small>${reactsHtml(m)}</div>`;
 }

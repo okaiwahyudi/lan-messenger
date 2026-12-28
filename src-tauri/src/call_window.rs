@@ -15,7 +15,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 /// Sama dengan minWidth/minHeight di tauri.conf.json.
-const MIN: LogicalSize<f64> = LogicalSize::new(480.0, 480.0);
+const MIN: LogicalSize<f64> = LogicalSize::new(480.0, 400.0);
 const BAR_HEIGHT: f64 = 38.0;
 const GAP: i32 = 10;
 /// Tombol pintas dan aksinya di call.js.
@@ -95,6 +95,33 @@ fn place(app: &AppHandle, w: &WebviewWindow) -> tauri::Result<()> {
     let gap = if look == Look::Bar { GAP } else { GAP * 2 };
     let y = if look == Look::Bar { gap } else { area.size.height as i32 - px.height - edge - gap };
     w.set_position(PhysicalPosition::new(area.position.x + area.size.width as i32 - px.width - edge - gap, area.position.y + y))
+}
+
+/// Satu sumbu: panjang dan letak yang muat di antara `from` dan `from + room`.
+fn within(at: i32, len: i32, from: i32, room: i32) -> (i32, i32) {
+    let len = len.min(room);
+    (at.clamp(from, from + room - len), len)
+}
+
+/// Jendela yang lebih besar dari layar menyembunyikan kotak tulis di balik taskbar, misalnya di laptop kecil dengan skala 125%.
+pub fn fit(w: &WebviewWindow) -> tauri::Result<()> {
+    if w.is_maximized()? {
+        return Ok(());
+    }
+    let Some(m) = w.current_monitor()?.or(w.primary_monitor()?) else { return Ok(()) };
+    let (area, at, outer, inner) = (m.work_area(), w.outer_position()?, w.outer_size()?, w.inner_size()?);
+    let (frame_w, frame_h) = (outer.width as i32 - inner.width as i32, outer.height as i32 - inner.height as i32);
+    // Tepi kiri, kanan, dan bawah tidak terlihat, jadi boleh melewati layar.
+    let edge = frame_w / 2;
+    let (x, width) = within(at.x, outer.width as i32, area.position.x - edge, area.size.width as i32 + edge * 2);
+    let (y, height) = within(at.y, outer.height as i32, area.position.y, area.size.height as i32 + edge);
+    if (width, height) != (outer.width as i32, outer.height as i32) {
+        w.set_size(PhysicalSize::new((width - frame_w) as u32, (height - frame_h) as u32))?;
+    }
+    if (x, y) != (at.x, at.y) {
+        w.set_position(PhysicalPosition::new(x, y))?;
+    }
+    Ok(())
 }
 
 /// Dipanggil sebelum meninggalkan bentuk video kecil.
@@ -242,4 +269,17 @@ pub async fn set_in_call(app: AppHandle, on: bool, keys: bool) -> Result<Vec<&'s
     };
     work().map_err(|e| e.to_string())?;
     Ok(taken)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::within;
+
+    #[test]
+    fn jendela_selalu_muat_di_layar() {
+        assert_eq!(within(0, 913, 0, 850), (0, 850), "lebih tinggi dari layar");
+        assert_eq!(within(200, 700, 0, 850), (150, 700), "muat, tapi lewat ke bawah");
+        assert_eq!(within(50, 700, 0, 850), (50, 700), "sudah pas");
+        assert_eq!(within(-1900, 1000, -1920, 1920), (-1900, 1000), "monitor di sebelah kiri");
+    }
 }

@@ -17,7 +17,7 @@ function fileMessageHtml(f, m, name = '') {
   const own = isOwn(f.peer);
   const shell = (cls, body, meta) => `<div class="msg ${cls} ${m.me ? 'mine' : ''}" data-uid="${esc(m.uid)}">${toolsHtml(m)}${name}${quoteHtml(m)}${body}
     <small class="meta">${own ? ownFrom(m) : ''}${hour(m.ts)}${meta}</small>${reactsHtml(m)}</div>`;
-  const tally = m.tally ? ` · ${groupStatus(m.tally)}` : '';
+  const tally = m.tally ? ` · ${groupStatus(m.tally, m.uid)}` : '';
   if (!showable(f)) return shell('file-msg', `<div class="file-card">${fileHtml(f)}</div>`, tally);
   const key = esc(fileKey(f.peer, f.uid, f.me));
   if (own) {

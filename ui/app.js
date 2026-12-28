@@ -228,7 +228,7 @@ function chatPage() {
 }
 
 /* ---------- Halaman lain ---------- */
-const callsPage = () => `<div class="single"><header class="head"><h1>${tr('Panggilan')}</h1></header><div id="calls"></div></div>`;
+const callsPage = () => `<div class="single"><header class="head"><h1>${tr('Panggilan')}</h1><button class="btn quiet" data-act="openTest">${tr('Tes perangkat')}</button></header><div id="calls"></div></div>`;
 
 async function loadCalls() {
   const list = await invoke('calls');
@@ -247,11 +247,13 @@ async function loadCalls() {
 async function loadDevices() {
   const list = await navigator.mediaDevices.enumerateDevices();
   for (const [id, kind] of [['mic', 'audioinput'], ['speaker', 'audiooutput'], ['cam', 'videoinput']]) {
-    const el = $(`#${id}`);
-    if (!el) return;
     const found = list.filter((d) => d.kind === kind && d.label && !['default', 'communications'].includes(d.deviceId));
-    el.innerHTML = `<option value="">${tr('Bawaan Windows')}</option>` + found.map((d) =>
+    // Labelnya "Default - Microphone (Merek)". Tanpa nama, orang mengira headset-nya yang dipakai.
+    const usual = list.find((d) => d.kind === kind && d.deviceId === 'default')?.label.replace(/^.*? - /, '');
+    const html = `<option value="">${tr('Bawaan Windows')}${usual ? `: ${esc(usual)}` : ''}</option>` + found.map((d) =>
       `<option value="${esc(d.deviceId)}" ${localStorage[id] === d.deviceId ? 'selected' : ''}>${esc(d.label)}</option>`).join('');
+    // Di Pengaturan, dan di kotak Tes perangkat.
+    for (const el of [$(`#${id}`), $(`#test-${id}`)]) if (el) el.innerHTML = html;
   }
 }
 
@@ -294,6 +296,7 @@ function settingsPage() {
     <div class="set"><label for="mic">${tr('Mikrofon')}</label><select id="mic"><option value="">${tr('Bawaan Windows')}</option></select></div>
     <div class="set"><label for="speaker">Speaker</label><select id="speaker"><option value="">${tr('Bawaan Windows')}</option></select></div>
     <div class="set"><label for="cam">${tr('Kamera')}</label><select id="cam"><option value="">${tr('Bawaan Windows')}</option></select></div>
+    <div class="set"><span>${tr('Tes perangkat')}<small class="hint">${tr('Coba mikrofon, speaker, dan kamera sebelum menelepon')}</small></span><button class="btn quiet" data-act="openTest">${tr('Buka tes')}</button></div>
     <h2 class="group">${tr('Saat menelepon')}</h2>
     <div class="set"><label for="micStart">${tr('Mikrofon saat panggilan tersambung')}</label>${choice('micStart', [['on', tr('Langsung nyala')], ['off', tr('Mati dulu')]])}</div>
     <div class="set"><label for="camStart">${tr('Kamera saat video call tersambung')}</label>${choice('camStart', [['on', tr('Langsung nyala')], ['off', tr('Mati dulu')]])}</div>
@@ -349,6 +352,7 @@ function update(toBottom = false) {
   if (state.page === 'people') put($('#groups'), groupsHtml());
   if (state.page === 'files') loadFiles().catch(toast);
   updateGroupInfo();
+  updateReaders().catch(toast);
   fillImages();
   if ($('#my-song')) $('#my-song').textContent = mySong();
   if (state.page === 'settings') $('#update-row').innerHTML = updateHtml();
@@ -457,6 +461,7 @@ const ACTIONS = {
   ...FIND_ACTIONS,
   ...VOICE_ACTIONS,
   ...SHOT_ACTIONS,
+  ...TEST_ACTIONS,
   ...PHONE_ACTIONS,
 };
 document.addEventListener('click', (e) => {
@@ -567,6 +572,7 @@ document.documentElement.dataset.theme = localStorage.theme || 'system';
     if (state.chat !== id || state.page !== 'chat') ACTIONS.open(id).catch(toast);
   });
   await listen('opened', () => { markRead(); loadPhones().catch(toast); });
+  await listen('hidden', leaveTest);
   await listen('phones', (e) => onPhones(e.payload));
   await listen('remind', (e) => toast(tr('Pesan dari {} belum Anda balas', person(e.payload)?.name ?? tr('seseorang'))));
   await listen('hotkey', (e) => Promise.resolve(call && ACTIONS[e.payload]()).catch(toast));

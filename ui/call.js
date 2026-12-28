@@ -364,6 +364,7 @@ const roomStatusOr = (c) => (c.room ? roomStatus(c) : clock(c.seconds));
 function renderCall() {
   const c = call;
   if (!c) return;
+  leaveTest();
   if (c.room) {
     const videos = [...c.peers.keys()].map((id) => roomOf(c.room).get(id)?.video);
     c.peerVideo = videos.find((v) => v === 'screen') ?? videos.find((v) => v === 'camera') ?? 'off';

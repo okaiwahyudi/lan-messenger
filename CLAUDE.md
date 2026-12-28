@@ -33,6 +33,10 @@ beberapa jendela di satu PC. Chat grup juga selesai dan lulus uji yang sama. Bel
 - `ui/find.js`: cari isi chat dan pengumuman. Pengumuman adalah pesan biasa ke tiap orang, dicatat di tabel `announce`.
 - File di grup: `GroupMsg.file`. `files.peer` = ID grup, tetapi isinya diminta ke pengirim pesan; di pengirim statusnya
   tetap `shared` karena tiap anggota mengambil sendiri.
+- `ui/test.js`: Tes perangkat (mikrofon, speaker, kamera). Hanya menyala dari tombolnya, dan mati sendiri saat kotaknya ditutup,
+  jendelanya disembunyikan (`hidden`), atau ada panggilan (`leaveTest`). CSP melarang `blob:`, jadi rekamannya diputar lewat AudioContext.
+- Info pesan grup (`updateReaders` di `groups.js`) membaca `group_out` di PC pengirim. Di HP belum ada.
+- `call_window.rs::fit`: jendela yang dibuka lagi selalu muat di atas taskbar, supaya kotak tulisnya terlihat di layar kecil.
 - `ui/voice.js`: pesan suara adalah file `Pesan suara <waktu> (<lama>).webm`. `ui/shot.js`: screenshot dan coret.
   Fungsi yang dipanggil dari pengamat DOM di `media.js` hanya boleh mengganti isi jika berubah, kalau tidak jendela macet.
 - PING adalah pesan teks biasa berisi `PING!!!` (`live.rs`), dibatasi 10 detik di pengirim dan 8 detik di penerima.
@@ -103,6 +107,7 @@ beberapa jendela di satu PC. Chat grup juga selesai dan lulus uji yang sama. Bel
   berubah, ganti di `tauri.conf.json` dan `rilis.ps1`.
 - Kunci rahasia: `%USERPROFILE%\.lan-messenger\update.key`. Jangan pernah masuk ke git atau
   dikirim ke siapa pun. Jika hilang, pengguna lama tidak bisa update lagi.
+- Memasang ulang nomor versi yang sama: pakai `/S /R`. Dengan `/P`, Setup mencoba mencopot dulu, gagal, dan menghapus pilihan mulai otomatis.
 - Nomor versi hanya ada di `Cargo.toml`. Jangan edit Setup setelah ditandatangani.
 
 ## Keputusan

@@ -24,8 +24,11 @@ Aplikasi Windows untuk chat, telepon, video call, dan kirim file antar-PC yang b
 
 - **Pesan penting** yang notifikasinya tetap tampil sampai ditutup
 - **Chat lengkap:** balas, edit, hapus, reaksi, emoji, GIF, pesan suara, dan pencarian
+- **Siapa yang sudah baca** pesan Anda di grup
 - **Screenshot** dengan panah, kotak, dan coretan
 - **Link** yang bisa diklik, dengan gambar dan judul situsnya
+- **Tes perangkat** untuk mencoba mikrofon, speaker, dan kamera sebelum menelepon
+- **Update otomatis** tanpa menekan tombol, dan bisa dimatikan
 - **Bahasa** Indonesia atau Inggris
 
 ## Syaratnya

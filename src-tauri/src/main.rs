@@ -41,6 +41,9 @@ pub(crate) fn open_window(app: &AppHandle) {
     call_window::grow(app);
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
+        if !w.is_visible().unwrap_or(true) {
+            let _ = call_window::fit(&w);
+        }
         let _ = w.show();
         let _ = w.set_focus();
         let _ = app.emit_to("main", "opened", ());
@@ -157,6 +160,11 @@ async fn search_messages(node: App<'_>, q: String) -> Result<Vec<store::Found>, 
 #[tauri::command]
 fn announce(node: App, to: Vec<String>, text: &str, urgent: bool) -> Result<(), String> {
     node.broadcast(&to, text, urgent)
+}
+
+#[tauri::command]
+fn group_readers(node: App, group: &str, uid: &str) -> Result<Vec<(String, String)>, String> {
+    node.group_readers(group, uid)
 }
 
 #[tauri::command]
@@ -488,6 +496,7 @@ fn main() {
                 api.prevent_close();
                 if !call_window::in_call(app) {
                     let _ = w.hide();
+                    let _ = app.emit_to("main", "hidden", ());
                 }
                 true
             }
@@ -504,7 +513,7 @@ fn main() {
         screen::screens, screen::screen_thumb, screen::screen_frame,
         language, set_language, set_notify, set_remind, set_search, notice::notices, notice::notice_open, notice::notice_close, notice::notice_expire, files, send_files,
         preview::draft_files, set_auto_media, typing, set_share_song,
-        edit_message, react, delete_message, delete_chat, forward, search_messages, announce, announces, screen::screenshot,
+        edit_message, react, delete_message, delete_chat, forward, search_messages, announce, announces, group_readers, screen::screenshot,
         rename_group, mute_group, set_group_photo, photo_ready, save_photo, preview::save_paste,
         set_photo, media, gifs, keep_gif, drop_gif, pick_gifs,
         pick_files, pick_folder, accept_file, cancel_file, open_file, startup::startup, startup::set_startup, phone::phone_status, phone::phone_folder, phone::phone_drop, update::check_update, update::install_update, update::update_ready, set_auto_update])

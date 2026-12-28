@@ -386,6 +386,10 @@ impl Node {
         self.flush_changes(id);
     }
 
+    pub fn group_readers(&self, group: &str, uid: &str) -> Result<Vec<(String, String)>, String> {
+        self.store.group_readers(group, uid).map_err(text)
+    }
+
     /// Memberi tahu pengirim bahwa pesannya sudah dibaca. `id` boleh grup atau pengirimnya.
     pub(crate) fn group_receipts(&self, id: &str) {
         for (group, uid, sender) in self.store.group_receipts(id).unwrap_or_default() {
@@ -449,6 +453,10 @@ pub(crate) mod tests {
         until("terkirim ke dua orang", || tally(&a, &g) == (2, 0, 2)).await;
         b.mark_read(&g).unwrap();
         until("dibaca satu orang", || tally(&a, &g) == (2, 1, 2)).await;
+        let uid = a.messages(&g).unwrap().into_iter().find(|m| m.text == "rapat jam 8").unwrap().uid;
+        let mut who = a.group_readers(&g, &uid).unwrap();
+        who.sort_by(|x, y| x.1.cmp(&y.1));
+        assert_eq!(who, [(b.id.clone(), "read".into()), (c.id.clone(), "sent".into())]);
         c.mark_read(&g).unwrap();
         until("dibaca semua", || tally(&a, &g) == (2, 2, 2)).await;
 

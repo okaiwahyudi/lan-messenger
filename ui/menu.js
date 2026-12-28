@@ -38,6 +38,7 @@ function openMenu(uid, x, y, url) {
     ${key ? file('fileOpen', 'arrow', tr('Buka')) + file('fileFolder', 'folder', tr('Buka folder')) : ''}
     ${photo ? `<button type="button" data-act="savePhoto" data-id="${photo}">${icon('folder')}${tr('Simpan ke folder')}</button>` : ''}
     ${item('askForward', 'forward', tr('Teruskan'))}
+    ${m.tally?.total ? item('readers', 'info', tr('Info pesan')) : ''}
     ${m.me && can && !special(m) ? item('editMsg', 'pencil', 'Edit') : ''}
     ${item('askDelete', 'trash', tr('Hapus'), 'bad')}`;
   msgMenu.hidden = false;

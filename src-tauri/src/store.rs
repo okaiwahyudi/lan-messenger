@@ -871,6 +871,14 @@ impl Store {
         rows.collect()
     }
 
+    /// Keadaan satu pesan grup dari PC ini di tiap anggota: (anggota, 'wait' | 'sent' | 'read').
+    pub fn group_readers(&self, group: &str, uid: &str) -> Db<Vec<(String, String)>> {
+        let db = self.db();
+        let mut q = db.prepare("SELECT member, state FROM group_out WHERE gid=? AND uid=? ORDER BY rowid")?;
+        let rows = q.query_map([group, uid], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect()
+    }
+
     /// Pesan grup yang sudah dibaca tetapi pengirimnya belum diberi tahu: (grup, uid, pengirim).
     pub fn group_receipts(&self, group_or_sender: &str) -> Db<Vec<(String, String, String)>> {
         let db = self.db();

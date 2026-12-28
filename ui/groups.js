@@ -11,10 +11,10 @@ function groupLast(g) {
   return `${g.last.me ? tr('Anda') : memberName(g, g.last.sender)}: ${lastText(g.last)}`;
 }
 
-function groupStatus({ got, read, total }) {
+function groupStatus({ got, read, total }, uid) {
   if (!total) return tr('✓ Tersimpan');
-  if (read) return tr('✓✓ Dibaca {} dari {}', read, total);
-  return got ? tr('✓ Terkirim ke {} dari {}', got, total) : tr('Menunggu online');
+  const text = read ? tr('✓✓ Dibaca {} dari {}', read, total) : got ? tr('✓ Terkirim ke {} dari {}', got, total) : tr('Menunggu online');
+  return `<button type="button" class="reads" data-act="readers" data-id="${esc(uid)}" title="${tr('Lihat siapa saja')}">${text}</button>`;
 }
 
 // Isi satu pesan grup. `prev`: pesan sebelumnya, supaya nama tidak diulang untuk pesan beruntun.
@@ -25,7 +25,7 @@ function groupMessageHtml(g, m, prev) {
   if (m.file) return fileMessageHtml({ peer: g.id, uid: m.uid, me: m.me, name: m.text, from: m.sender, ...m.file }, m, name);
   return `<div class="msg ${m.me ? 'mine' : ''} ${photoOf(m.text) ? 'media' : ''}" data-uid="${esc(m.uid)}">${toolsHtml(m)}
     ${name}${urgentHtml(m)}${quoteHtml(m)}${m.gone ? goneHtml() : textHtml(m, m.sender)}
-    <small class="meta">${hour(m.ts)}${m.edited ? ` · ${tr('diedit')}` : ''}${m.me && !m.gone ? ` · ${groupStatus(m.tally)}` : ''}${keepHtml(m)}</small>${reactsHtml(m)}</div>`;
+    <small class="meta">${hour(m.ts)}${m.edited ? ` · ${tr('diedit')}` : ''}${m.me && !m.gone ? ` · ${groupStatus(m.tally, m.uid)}` : ''}${keepHtml(m)}</small>${reactsHtml(m)}</div>`;
 }
 
 function groupHeadHtml(g) {
@@ -35,8 +35,10 @@ function groupHeadHtml(g) {
 
 /* ---------- Kotak dialog ---------- */
 let infoOpen = null; // ID grup yang infonya sedang terbuka
+let readersOpen = null; // { group, uid } pesan yang daftar pembacanya sedang terbuka
 function openDialog(html) {
-  infoOpen = null;
+  stopTest();
+  infoOpen = readersOpen = null;
   $('#dialog').innerHTML = html;
   if (!$('#dialog').open) $('#dialog').showModal();
 }
@@ -76,6 +78,26 @@ function updateGroupInfo() {
   $('#dialog').dataset.shown = html;
 }
 
+// Siapa yang sudah membaca satu pesan. Ikut berubah selama kotaknya terbuka.
+async function updateReaders() {
+  const open = $('#dialog').open && readersOpen;
+  const g = open && group(open.group);
+  if (!g) return;
+  const list = await invoke('group_readers', open);
+  if (readersOpen !== open) return;
+  const part = (title, want) => {
+    const some = list.filter(([, s]) => s === want);
+    return some.length ? `<h3>${title} (${some.length})</h3><ul>${some.map(([id]) =>
+      `<li class="pick">${avatar({ id, name: memberName(g, id), online: isOnline(id), photo: person(id)?.photo })}<span class="grow"><strong>${esc(memberName(g, id))}</strong></span></li>`).join('')}</ul>` : '';
+  };
+  const html = `<h2>${tr('Info pesan')}</h2><div class="picks">${part(tr('Sudah dibaca'), 'read')}${part(tr('Sudah sampai, belum dibaca'), 'sent')}${part(tr('Belum sampai'), 'wait')}</div>
+    <div class="ends"><button class="btn" data-act="closeDialog">${tr('Tutup')}</button></div>`;
+  if ($('#dialog').dataset.shown === html) return;
+  $('#dialog').innerHTML = html;
+  $('#dialog').dataset.shown = html;
+  fillImages();
+}
+
 document.addEventListener('change', (e) => {
   const id = infoOpen;
   if (e.target.id === 'group-mute') invoke('mute_group', { group: id, on: e.target.checked }).catch(toast);
@@ -99,6 +121,12 @@ const GROUP_ACTIONS = {
     infoOpen = id;
     delete $('#dialog').dataset.shown;
     updateGroupInfo();
+  },
+  readers: async (uid) => {
+    openDialog('');
+    readersOpen = { group: state.chat, uid };
+    delete $('#dialog').dataset.shown;
+    await updateReaders();
   },
   addMembers: (id) => openDialog(`<form id="member-form" data-id="${esc(id)}"><h2>${tr('Tambah anggota')}</h2>
       <div class="picks">${pickHtml(state.people.filter((p) => !group(id).members.some((m) => m.id === p.id)))}</div>

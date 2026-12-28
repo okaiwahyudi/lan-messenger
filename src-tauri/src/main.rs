@@ -36,7 +36,6 @@ use tauri::{
     AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent,
 };
 use tauri_plugin_dialog::DialogExt;
-use tauri_plugin_opener::OpenerExt;
 
 pub(crate) fn open_window(app: &AppHandle) {
     call_window::grow(app);
@@ -96,9 +95,10 @@ async fn link_card(node: App<'_>, text: String) -> Result<Option<site::Card>, St
 }
 
 #[tauri::command]
-fn open_link(app: AppHandle, url: &str) -> Result<(), String> {
+fn open_link(url: &str) -> Result<(), String> {
     let url = site::full(url).ok_or("Link ini tidak bisa dibuka.")?;
-    app.opener().open_url(url.as_str(), None::<&str>).map_err(|e| format!("Link tidak bisa dibuka: {e}"))
+    // Bukan `app.opener()`: tanpa mendaftarkan pluginnya, itu mematikan aplikasi.
+    tauri_plugin_opener::open_url(url.as_str(), None::<&str>).map_err(|e| format!("Link tidak bisa dibuka: {e}"))
 }
 
 #[tauri::command]

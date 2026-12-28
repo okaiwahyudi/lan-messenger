@@ -8,7 +8,7 @@ const cards = new Map(); // orang dan ukurannya -> { no, el, left, since, timer 
 
 const initials = (n) => n.split(/[\s._-]+/).filter(Boolean).map((w) => [...w][0]).slice(0, 2).join('').toUpperCase();
 const smallHtml = (n) => `<button class="small" data-act="notice_open" data-peer="${esc(n.peer)}">
-  <span class="face tone${parseInt(n.peer.slice(0, 4), 16) % 6}">${esc(initials(n.name))}</span>
+  <span class="face tone${(parseInt(n.peer.slice(0, 4), 16) || 0) % 6}">${esc(initials(n.name))}</span>
   <span class="text"><strong>${esc(n.name)}</strong><span>${esc(n.text)}</span></span>
   ${n.count > 1 ? `<i>${n.count}</i>` : ''}</button>`;
 const bigHtml = (n) => `<div class="card ${n.ping ? 'ping' : ''}">
@@ -70,7 +70,7 @@ async function show(sound) {
   }
   list.replaceChildren(...all.map((n) => cards.get(`${n.peer} ${n.big}`).el));
   // Pesan beruntun cukup berbunyi sekali.
-  if (sound && all.length && Date.now() - lastSound > 2500) {
+  if (sound && all.some((n) => n.peer) && Date.now() - lastSound > 2500) {
     lastSound = Date.now();
     playSound().catch(() => {});
   }

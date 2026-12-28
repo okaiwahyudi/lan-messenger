@@ -243,6 +243,10 @@ impl Node {
         }
     }
 
+    pub(crate) fn uploading(&self) -> bool {
+        !self.uploads.open.lock().unwrap().is_empty()
+    }
+
     /// Kiriman yang ditinggalkan HP tidak dibiarkan "Menerima" selamanya.
     pub(crate) fn tidy_uploads(&self) {
         self.take_uploads("failed", |_, u| u.at.elapsed() > IDLE);

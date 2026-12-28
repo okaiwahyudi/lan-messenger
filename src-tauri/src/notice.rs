@@ -1,7 +1,7 @@
 //! Notifikasi pesan di pojok layar. Pesan biasa: kotak kecil yang menutup sendiri. Pesan penting dan PING: kotak
 //! mencolok yang tetap ada sampai dibuka atau ditutup, dan pengingat yang membuka aplikasi jika belum dibalas.
 
-use crate::{bahasa::t, call_window::in_call, in_use, live::PING, node::Node};
+use crate::{bahasa::{say, t}, call_window::in_call, in_use, live::PING, node::Node};
 use serde::Serialize;
 use std::{
     collections::HashMap,
@@ -119,6 +119,29 @@ pub fn message(app: &AppHandle, mut new: New, remind: bool) {
             eprintln!("notifikasi gagal: {e}");
         }
         let _ = app.emit_to("notice", "notice", !in_call(&app));
+    });
+}
+
+/// Ada kotak yang belum dilihat, atau pesan penting yang masih akan diingatkan. Keduanya hilang jika aplikasi ditutup.
+pub fn pending(app: &AppHandle) -> bool {
+    let s = state(app);
+    let remind = app.try_state::<Arc<Node>>().is_some_and(|n| n.remind() > 0);
+    let shown = !s.list.lock().unwrap().is_empty();
+    shown || (remind && !s.waiting.lock().unwrap().is_empty())
+}
+
+/// Kabar dari aplikasi sendiri, bukan dari orang: `peer` kosong.
+pub fn updated(app: &AppHandle, version: &str) {
+    if app.state::<Arc<Node>>().notify_mode() == "off" {
+        return;
+    }
+    let text = say("Sudah diperbarui ke versi {}", &[version]);
+    merge(&mut state(app).list.lock().unwrap(), New { peer: String::new(), name: "LAN Messenger".into(), text, urgent: false, ping: false }, None);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = show(&app) {
+            eprintln!("notifikasi gagal: {e}");
+        }
     });
 }
 
@@ -257,7 +280,9 @@ pub fn notice_expire(app: AppHandle, no: u64) {
 #[tauri::command]
 pub fn notice_open(app: AppHandle, peer: &str) {
     seen(&app, peer);
-    let _ = app.emit_to("main", "open-chat", peer);
+    if !peer.is_empty() {
+        let _ = app.emit_to("main", "open-chat", peer);
+    }
     crate::open_window(&app);
 }
 

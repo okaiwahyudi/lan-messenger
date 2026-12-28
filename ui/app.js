@@ -128,6 +128,10 @@ async function findUpdate() {
   update();
 }
 
+// Yang hanya ada di layar dan hilang jika aplikasi ditutup untuk update otomatis.
+const nothingToLose = () => !call && !rec && !updating && !edits.size && !$('#dialog').open
+  && !Object.entries(drafts).some(([id, text]) => id !== shownChat && text.trim()) && !($('#text')?.value ?? '').trim();
+
 function renderMenu() {
   const unread = [...state.people, ...state.groups].reduce((n, p) => n + (p.muted ? 0 : p.unread), state.own.unread);
   $('#menu').innerHTML = MENU.map(([id, label, ic]) =>
@@ -313,6 +317,8 @@ function settingsPage() {
       <select id="language">${LANGUAGES.map(([v, t]) => `<option value="${v}" ${state.me.language === v ? 'selected' : ''}>${v === 'system' ? tr(t) : t}</option>`).join('')}</select></div>
     <div class="set"><span>LAN Messenger<small class="hint">${tr('Dibuat oleh')}</small></span><strong class="author">Okai Wahyudi</strong></div>
     <div class="set"><span>${tr('Versi {}', esc(state.version))}<small class="hint">${tr('Saat update, aplikasi tertutup sebentar lalu terbuka lagi. Chat dan pengaturan tetap ada.')}</small></span><span id="update-row">${updateHtml()}</span></div>
+    <div class="set"><label for="autoUpdate">${tr('Update otomatis')}<small class="hint">${tr('Versi baru dipasang sendiri saat jendela ini tertutup dan tidak ada telepon, kiriman file, atau tulisan yang belum dikirim.')}</small></label>
+      <select id="autoUpdate"><option value="on">${tr('Aktif')}</option><option value="off" ${state.me.auto_update ? '' : 'selected'}>${tr('Mati')}</option></select></div>
     <div class="set"><label for="searchNear">${tr('Cari orang di jaringan lain')}<small class="hint">${tr('Setiap 5 menit aplikasi memeriksa WiFi atau jaringan lain tempat kontak Anda berada, supaya pengguna baru di sana ikut muncul. Di kantor, tanyakan dulu ke tim IT.')}</small></label>
       <select id="searchNear"><option value="on">${tr('Aktif')}</option><option value="off" ${state.me.search ? '' : 'selected'}>${tr('Mati')}</option></select></div>
     <div class="set"><label for="startup">${tr('Buka otomatis saat PC menyala')}<small class="hint">${tr('Langsung siap di ikon dekat jam, tanpa menampilkan jendela')}</small></label>
@@ -519,6 +525,7 @@ document.addEventListener('change', (e) => {
   if (id === 'sound') playSound().catch(toast);
   if (id === 'remind') invoke('set_remind', { minutes: Number(value) }).catch(toast);
   if (id === 'searchNear') invoke('set_search', { on: value === 'on' }).catch(toast);
+  if (id === 'autoUpdate') invoke('set_auto_update', { on: value === 'on' }).then(refresh).catch(toast);
   if (id === 'autoMedia') invoke('set_auto_media', { on: value === 'on' }).then(refresh).catch(toast);
   if (id === 'shareSong') invoke('set_share_song', { mode: value }).then(refresh).catch(toast);
   if (id === 'startup') invoke('set_startup', { on: value === 'on' }).catch(toast);
@@ -554,6 +561,7 @@ document.documentElement.dataset.theme = localStorage.theme || 'system';
   await listen('progress', (e) => onProgress(e.payload));
   await listen('tauri://drag-drop', (e) => onDrop(e.payload.paths));
   await listen('update', (e) => showUpdating(e.payload.size ? `${percent(e.payload.done, e.payload.size)}%` : tr('Mengunduh')));
+  await listen('may-update', () => { if (nothingToLose()) invoke('update_ready').catch(() => {}); });
   await listen('open-chat', ({ payload: id }) => {
     if (call) return showCallChat(id).catch(toast);
     if (state.chat !== id || state.page !== 'chat') ACTIONS.open(id).catch(toast);

@@ -389,6 +389,11 @@ impl Phones {
         Some(json!({ "id": p.id, "key": p.key, "pc": pc() }))
     }
 
+    /// Ada HP yang sedang membuka LAN Messenger.
+    pub fn in_use(&self) -> bool {
+        self.phones.lock().unwrap().iter().any(|p| now() - p.seen < LIVE)
+    }
+
     pub fn status(&self, qr: bool) -> Status {
         let list = self.phones.lock().unwrap().iter()
             .map(|p| json!({ "id": p.id, "name": p.name, "seen": p.seen, "live": now() - p.seen < LIVE })).collect();

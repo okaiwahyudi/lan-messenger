@@ -177,6 +177,7 @@ pub struct Me {
     pub search: bool,
     pub photo: String,
     pub auto_media: bool,
+    pub auto_update: bool,
     /// off, music, atau all.
     pub share_song: String,
     pub song: String,
@@ -228,6 +229,8 @@ pub struct Node {
     #[cfg(test)]
     pub(crate) old: std::sync::atomic::AtomicBool,
     next: AtomicU64,
+    /// Update otomatis baru dinyalakan.
+    pub(crate) auto_on: tokio::sync::Notify,
     pub(crate) notify: Box<dyn Fn(Event) + Send + Sync>,
 }
 
@@ -303,6 +306,7 @@ impl Node {
             #[cfg(test)]
             old: Default::default(),
             next: AtomicU64::new(0),
+            auto_on: Default::default(),
             notify: Box::new(notify),
         });
         tokio::spawn(node.clone().accept(listener));
@@ -859,19 +863,6 @@ impl Node {
         matches!(self.store.get(key), Ok(None)) && self.store.set(key, "1").is_ok()
     }
 
-    /// Aplikasi akan dibuka lagi oleh Setup, dan jendelanya harus tampil.
-    pub fn set_reopen(&self, on: bool) {
-        let _ = self.store.set("reopen", if on { "1" } else { "0" });
-    }
-
-    pub fn take_reopen(&self) -> bool {
-        let on = self.store.get("reopen").ok().flatten().as_deref() == Some("1");
-        if on {
-            self.set_reopen(false);
-        }
-        on
-    }
-
     pub fn remind(&self) -> u64 {
         self.store.get("remind").ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(15)
     }
@@ -977,7 +968,7 @@ impl Node {
         }
         let ip = local_ip();
         self.shown_ip.lock().unwrap().clone_from(&ip);
-        Ok(Snapshot { own: self.own_chat()?, me: Me { id: self.id.clone(), name: self.name(), pc: env("COMPUTERNAME"), ip, udp: udp_port(), main_pc: self.main_pc(), folder: self.folder().to_string_lossy().into(), notify: self.notify_mode(), language: self.language(), lang: crate::bahasa::pick(&self.language()), remind: self.remind(), search: self.search_on(), photo: self.photo(), auto_media: self.auto_media(), share_song: self.share_song(), song: self.song() }, people, groups })
+        Ok(Snapshot { own: self.own_chat()?, me: Me { id: self.id.clone(), name: self.name(), pc: env("COMPUTERNAME"), ip, udp: udp_port(), main_pc: self.main_pc(), folder: self.folder().to_string_lossy().into(), notify: self.notify_mode(), language: self.language(), lang: crate::bahasa::pick(&self.language()), remind: self.remind(), search: self.search_on(), photo: self.photo(), auto_media: self.auto_media(), auto_update: self.auto_update(), share_song: self.share_song(), song: self.song() }, people, groups })
     }
 
     #[cfg(test)]

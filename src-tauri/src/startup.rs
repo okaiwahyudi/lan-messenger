@@ -1,6 +1,6 @@
 //! Mulai otomatis saat pengguna masuk ke Windows, langsung ke tray tanpa jendela.
 
-use crate::node::Node;
+use crate::{node::Node, update::Reopen};
 use std::path::Path;
 use windows_sys::Win32::{
     Foundation::ERROR_SUCCESS,
@@ -68,11 +68,14 @@ pub fn first_run(node: &Node) {
     }
 }
 
-/// Benar jika aplikasi dibuka Windows sendiri. Setelah tombol Update ditekan, jendelanya tetap
-/// ditampilkan, walaupun Setup membukanya lagi dengan argumen yang sama.
-pub fn quiet(node: &Node) -> bool {
-    let updated = node.take_reopen();
-    !updated && std::env::args().any(|a| a == TRAY)
+/// Benar jika aplikasi dibuka Windows sendiri. Setup membukanya lagi dengan argumen yang sama seperti sebelumnya,
+/// jadi setelah update yang menentukan adalah catatannya.
+pub fn quiet(how: Reopen) -> bool {
+    match how {
+        Reopen::Window => false,
+        Reopen::Tray => true,
+        Reopen::No => std::env::args().any(|a| a == TRAY),
+    }
 }
 
 #[tauri::command]

@@ -289,6 +289,11 @@ fn set_auto_media(node: App, on: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn set_auto_update(node: App, on: bool) -> Result<(), String> {
+    node.set_auto_update(on)
+}
+
+#[tauri::command]
 fn set_search(node: App, on: bool) -> Result<(), String> {
     node.set_search(on)
 }
@@ -437,11 +442,18 @@ fn main() {
         node.clean_uploads();
         live::watch_song(node.clone());
         startup::first_run(&node);
-        let quiet = startup::quiet(&node);
+        let how = node.take_reopen();
+        let quiet = startup::quiet(how);
+        let version = app.package_info().version.to_string();
+        let updated = how == update::Reopen::Tray && node.just_updated(&version);
         bahasa::apply(bahasa::pick(&node.language()));
         app.manage(node);
         phone::start(app.handle()).map_err(|e| e as Box<dyn std::error::Error>)?;
         notice::start_reminder(app.handle().clone());
+        update::start_auto(app.handle().clone());
+        if updated {
+            notice::updated(app.handle(), &version);
+        }
 
         let menu = tray_menu(app.handle())?;
         TrayIconBuilder::with_id("tray")
@@ -495,7 +507,7 @@ fn main() {
         edit_message, react, delete_message, delete_chat, forward, search_messages, announce, announces, screen::screenshot,
         rename_group, mute_group, set_group_photo, photo_ready, save_photo, preview::save_paste,
         set_photo, media, gifs, keep_gif, drop_gif, pick_gifs,
-        pick_files, pick_folder, accept_file, cancel_file, open_file, startup::startup, startup::set_startup, phone::phone_status, phone::phone_folder, phone::phone_drop, update::check_update, update::install_update])
+        pick_files, pick_folder, accept_file, cancel_file, open_file, startup::startup, startup::set_startup, phone::phone_status, phone::phone_folder, phone::phone_drop, update::check_update, update::install_update, update::update_ready, set_auto_update])
     .run(tauri::generate_context!())
     .expect("LAN Messenger gagal dijalankan");
 }

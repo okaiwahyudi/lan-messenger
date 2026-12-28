@@ -70,6 +70,13 @@ fn key(peer: &str, uid: &str) -> Key {
     (peer.into(), uid.into())
 }
 
+impl Node {
+    /// Ada file yang sedang berjalan, juga dari HP.
+    pub fn moving_files(&self) -> bool {
+        !self.transfers.incoming.lock().unwrap().is_empty() || !self.transfers.outgoing.lock().unwrap().is_empty() || self.uploading()
+    }
+}
+
 /// Rekaman diberi nama ini oleh voice.js.
 fn is_voice(name: &str) -> bool {
     name.starts_with("Pesan suara ") && name.ends_with(".webm")

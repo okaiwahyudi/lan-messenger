@@ -69,6 +69,8 @@ beberapa jendela di satu PC. Chat grup juga selesai dan lulus uji yang sama. Bel
 - `src-tauri/src/startup.rs`: mulai otomatis bersama Windows (registry HKCU Run, argumen `--tray`).
   Dinyalakan sekali untuk aplikasi yang dipasang lewat Setup, lalu mengikuti pilihan di Pengaturan.
 - `src-tauri/src/update.rs`: tombol Update lewat GitHub Releases (tauri-plugin-updater).
+  Update otomatis (`start_auto`) memeriksa 1 menit setelah dibuka lalu tiap 6 jam, mengunduh diam-diam, dan memasang tanpa
+  jendela hanya jika `calm` dan layar menjawab `may-update` (`nothingToLose` di app.js). Tiap versi dicoba paling banyak dua kali.
 - `src-tauri/src/phone.rs` + `hp/` + `ui/phone.js`: LAN Messenger di browser HP (Safari/Chrome), tanpa aplikasi dan
   tanpa internet. PC melayani halaman `hp/` di TCP 47802 (`tcp_port() + 1`), hanya untuk alamat lokal, dan hanya
   terbuka selama kode QR tampil di menu HP atau ada HP yang terhubung (`settle`), tanpa saklar. HP masuk lewat kode QR sekali pakai; setelah itu semua isi disandikan dengan kunci HP itu
@@ -117,6 +119,8 @@ beberapa jendela di satu PC. Chat grup juga selesai dan lulus uji yang sama. Bel
   Selain Update, hanya ini yang memakai internet.
 - Bahasa: bawaannya ikut Windows (selain Indonesia menjadi Inggris), dan HP punya pilihannya sendiri. Yang disimpan dan dikirim ke
   PC lain (catatan grup, kutipan, judul pengumuman, penanda foto dan GIF) harus tetap Indonesia. Isi chat tidak diterjemahkan.
+- Update otomatis bawaannya Aktif (keputusan pemilik) dan bisa dimatikan. Tidak boleh memotong panggilan atau kiriman file, menghapus tulisan
+  yang belum dikirim, atau memunculkan jendela. Karena versi baru langsung menyebar, coba semua fitur barunya sebelum terbit.
 - Tombol X hanya menyembunyikan ke tray. Keluar lewat menu ikon tray. Selama panggilan,
   X dan minimize berarti bentuk kecil, atau minimize biasa jika pengguna memilih "Disembunyikan".
 - Bar tidak boleh merebut fokus dari game (`set_focusable(false)`), dan selalu tampil selama

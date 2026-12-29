@@ -273,7 +273,7 @@ const peoplePage = () => `<div class="single"><header class="head"><h1>${tr('Kon
       <div><input id="ip" placeholder="192.168.1.50" inputmode="decimal" autocomplete="off"><button class="btn">${tr('Hubungkan')}</button></div></form></div>`;
 
 // Pilihan yang disimpan di PC ini. Yang pertama adalah bawaannya.
-const CHOICES = ['micStart', 'camStart', 'ringView', 'callView', 'hotkeys'];
+const CHOICES = ['micStart', 'camStart', 'ringView', 'callView', 'hotkeys', 'textSize'];
 const choice = (key, list) => `<select id="${key}">${list.map(([v, t]) =>
   `<option value="${v}" ${(localStorage[key] ?? list[0][0]) === v ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
 
@@ -329,12 +329,13 @@ function settingsPage() {
     <div class="set"><label for="notify">${tr('Notifikasi pesan baru')}<small class="hint">${tr('Pesan biasa tampil kecil di pojok layar dan hilang sendiri. Pesan penting dan PING tampil besar sampai dibuka atau ditutup.')}</small></label>
       <select id="notify">${[['full', tr('Nama dan isi pesan')], ['name', tr('Nama saja')], ['off', tr('Mati')]].map(([v, t]) =>
         `<option value="${v}" ${state.me.notify === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
-    <div class="set"><label for="sound">${tr('Bunyi pesan')}</label><div><button class="btn quiet" data-act="testSound">${tr('Dengarkan')}</button>
-      <select id="sound">${SOUNDS.map(([v, t]) => `<option value="${v}" ${(localStorage.sound || 'lonceng') === v ? 'selected' : ''}>${tr(t)}</option>`).join('')}</select></div></div>
+    <div class="set"><label for="sound">${tr('Bunyi pesan')}<small class="hint">${tr('Pesan penting dan PING selalu memakai Lonceng, kecuali Anda memilih Tanpa suara')}</small></label><div><button class="btn quiet" data-act="testSound">${tr('Dengarkan')}</button>
+      <select id="sound">${SOUNDS.map(([v, t]) => `<option value="${v}" ${(localStorage.sound || SOUNDS[0][0]) === v ? 'selected' : ''}>${tr(t)}</option>`).join('')}</select></div></div>
     <div class="set"><label for="remind">${tr('Buka aplikasi jika pesan penting belum dibalas')}<small class="hint">${tr('Hanya untuk pesan yang ditandai penting dan PING. Jendela muncul di depan, tanpa mengganggu yang sedang Anda ketik di program lain')}</small></label>
       <select id="remind">${[[5, tr('Setelah 5 menit')], [15, tr('Setelah 15 menit')], [30, tr('Setelah 30 menit')], [60, tr('Setelah 1 jam')], [0, tr('Mati')]].map(([v, t]) =>
         `<option value="${v}" ${state.me.remind === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
-    <div class="set"><label for="theme">${tr('Tema')}</label><select id="theme">${opt('system', tr('Ikuti Windows'))}${opt('light', tr('Terang'))}${opt('dark', tr('Gelap'))}</select></div></div>`;
+    <div class="set"><label for="theme">${tr('Tema')}</label><select id="theme">${opt('system', tr('Ikuti Windows'))}${opt('light', tr('Terang'))}${opt('dark', tr('Gelap'))}</select></div>
+    <div class="set"><label for="textSize">${tr('Ukuran tulisan')}<small class="hint">${tr('Tombol dan gambar ikut menyesuaikan')}</small></label>${choice('textSize', [['1', tr('Normal')], ['0.9', tr('Kecil')], ['1.15', tr('Besar')], ['1.3', tr('Sangat besar')]])}</div></div>`;
 }
 
 const PAGES = {
@@ -528,6 +529,7 @@ document.addEventListener('change', (e) => {
     e.target.value = '';
   }
   if (id === 'sound') playSound().catch(toast);
+  if (id === 'textSize') setZoom();
   if (id === 'remind') invoke('set_remind', { minutes: Number(value) }).catch(toast);
   if (id === 'searchNear') invoke('set_search', { on: value === 'on' }).catch(toast);
   if (id === 'autoUpdate') invoke('set_auto_update', { on: value === 'on' }).then(refresh).catch(toast);
@@ -557,6 +559,20 @@ window.addEventListener('focus', markRead);
 // Jendela yang dimunculkan pengingat tidak selalu mendapat 'focus' saat akhirnya dipakai.
 document.addEventListener('pointerdown', markRead);
 document.addEventListener('keydown', markRead);
+// Esc menutup chat jika tidak ada hal lain yang ditutupnya. Diperiksa paling dulu (capture), sebelum
+// menu, emoji, atau balasan menutup dirinya sendiri. Tulisan yang belum dikirim tetap tersimpan.
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || e.isComposing || e.repeat || state.page !== 'chat' || !state.chat || call || rec) return;
+  if (picker || viewer.open || $('#dialog').open || !msgMenu.hidden || replies.has(state.chat) || edits.has(state.chat)) return;
+  if (e.target.id === 'search' && e.target.value) return;
+  ACTIONS.close();
+}, true);
+
+// Bentuk kecil selama panggilan punya ukuran jendela tetap, jadi selalu memakai ukuran normal.
+function setZoom() {
+  invoke('set_zoom', { size: mini ? 1 : Number(localStorage.textSize) || 1 }).catch(toast);
+}
+setZoom();
 
 document.documentElement.dataset.theme = localStorage.theme || 'system';
 (async () => {

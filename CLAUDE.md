@@ -62,7 +62,7 @@ beberapa jendela di satu PC. Chat grup juga selesai dan lulus uji yang sama. Bel
 - Pesan penting: `urgent` di `Msg`/`GroupMsg`. Komentar lagu: kutipan biasa dengan uid `lagu`.
 - `src-tauri/src/notice.rs` + `ui/notice.*`: pesan biasa muncul di kotak kecil yang menutup sendiri setelah 3 detik;
   pesan penting dan PING di kotak besar yang harus ditutup. Hanya keduanya yang memicu pengingat yang membuka
-  aplikasi jika belum dibalas (bawaan 15 menit). Bunyi ada di `ui/sounds/`.
+  aplikasi jika belum dibalas (bawaan 15 menit). Bunyi ada di `ui/sounds/`: bawaannya Embun, dan pesan penting serta PING selalu Lonceng (keputusan pemilik).
 - `src-tauri/src/call_window.rs`: jendela kecil di atas program lain dan tombol pintas selama panggilan. Bentuknya
   (`Look`: kartu panggilan masuk, video kecil, atau bar) dipilih `lookOf` di `call.js`.
 - `src-tauri/src/screen.rs`: mengambil gambar layar (GDI) untuk Bagikan layar. `getDisplayMedia`

@@ -29,6 +29,7 @@ Aplikasi Windows untuk chat, telepon, video call, dan kirim file antar-PC yang b
 - **Link** yang bisa diklik, dengan gambar dan judul situsnya
 - **Tes perangkat** untuk mencoba mikrofon, speaker, dan kamera sebelum menelepon
 - **Update otomatis** tanpa menekan tombol, dan bisa dimatikan
+- **Ukuran tulisan** bisa dibesarkan atau dikecilkan
 - **Bahasa** Indonesia atau Inggris
 
 ## Syaratnya

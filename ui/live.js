@@ -49,7 +49,7 @@ function onPing({ peer, sound }) {
   el.getBoundingClientRect(); // supaya getarannya mulai dari awal
   el.classList.add('shake');
   setTimeout(() => el.classList.remove('shake'), 900);
-  if (sound) playSound().catch(() => {});
+  if (sound) playSound(true).catch(() => {});
 }
 
 /* ---------- Lagu ---------- */

@@ -204,6 +204,12 @@ pub async fn set_mini(app: AppHandle, on: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Ukuran tulisan pilihan pengguna: seluruh isi jendela utama diperbesar atau diperkecil.
+#[tauri::command]
+pub fn set_zoom(w: WebviewWindow, size: f64) -> Result<(), String> {
+    w.set_zoom(size.clamp(0.8, 1.5)).map_err(|e| e.to_string())
+}
+
 /// Mengganti bentuk kecilnya. Lebar bar mengikuti isinya, dan tepi kanannya tetap di tempat.
 #[tauri::command]
 pub async fn set_look(app: AppHandle, look: Look, width: f64, hide: bool) -> Result<(), String> {

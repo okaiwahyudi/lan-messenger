@@ -4,6 +4,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 const list = document.querySelector('#list');
 const LASTS = 3000;
 let lastSound = 0;
+let lastLoud = false;
 const cards = new Map(); // orang dan ukurannya -> { no, el, left, since, timer }
 
 const initials = (n) => n.split(/[\s._-]+/).filter(Boolean).map((w) => [...w][0]).slice(0, 2).join('').toUpperCase();
@@ -69,10 +70,12 @@ async function show(sound) {
     cards.delete(key);
   }
   list.replaceChildren(...all.map((n) => cards.get(`${n.peer} ${n.big}`).el));
-  // Pesan beruntun cukup berbunyi sekali.
-  if (sound && all.some((n) => n.peer) && Date.now() - lastSound > 2500) {
+  // Pesan beruntun cukup berbunyi sekali, tetapi pesan penting tetap terdengar walau baru ada pesan biasa.
+  const last = all.filter((n) => n.peer).sort((a, b) => b.no - a.no)[0];
+  if (sound && last && (Date.now() - lastSound > 2500 || (last.big && !lastLoud))) {
     lastSound = Date.now();
-    playSound().catch(() => {});
+    lastLoud = last.big;
+    playSound(last.big).catch(() => {});
   }
 }
 document.addEventListener('click', (e) => {

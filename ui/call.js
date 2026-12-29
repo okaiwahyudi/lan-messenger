@@ -450,6 +450,7 @@ function onMini(on) {
   mini = on;
   if (on && $('#screens')) closeDialog();
   document.body.classList.toggle('mini', on);
+  setZoom();
   renderCall();
 }
 // Tanpa bingkai, bar kecil digeser dengan menyeret bagian mana pun selain tombol.

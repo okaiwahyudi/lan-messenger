@@ -509,7 +509,7 @@ fn main() {
             std::thread::spawn(move || call_window::shrink(&app));
         }
     })
-    .invoke_handler(tauri::generate_handler![snapshot, messages, send, link_card, open_link, create_group, add_members, remove_member, leave_group, mark_read, set_name, add_ip, set_main_pc, signal, room_signal, calls, log_call, call_window::set_in_call, call_window::set_mini, call_window::set_look,
+    .invoke_handler(tauri::generate_handler![snapshot, messages, send, link_card, open_link, create_group, add_members, remove_member, leave_group, mark_read, set_name, add_ip, set_main_pc, signal, room_signal, calls, log_call, call_window::set_in_call, call_window::set_mini, call_window::set_look, call_window::set_zoom,
         screen::screens, screen::screen_thumb, screen::screen_frame,
         language, set_language, set_notify, set_remind, set_search, notice::notices, notice::notice_open, notice::notice_close, notice::notice_expire, files, send_files,
         preview::draft_files, set_auto_media, typing, set_share_song,
